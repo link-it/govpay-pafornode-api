@@ -28,7 +28,7 @@ import it.govpay.pafornode.gde.SoapTransportUtils;
  * XSD come farebbe {@code DefaultWsdl11Definition} — il contratto deve restare bit-per-bit
  * quello pubblicato, il Nodo dei Pagamenti lo valida. Unica differenza dal file di pagoPA:
  * il {@code soap:address} punta al path reale del servizio ({@code /ws}); host e porta sono
- * riscritti con quelli della richiesta ({@code transformWsdlLocations}).
+ * riscritti con quelli della richiesta ({@link PaForNodeWsdlDefinitionHandlerAdapter}).
  *
  * <p>Il bean {@code paForNode} e' esposto su {@code /ws/paForNode.wsdl} (nome del bean =
  * nome del file, per convenzione di {@link MessageDispatcherServlet}) — e, da revisione
@@ -67,7 +67,6 @@ public class WsConfig implements WsConfigurer {
 		// Variante che risponde 415/400, non 500, alle richieste non SOAP
 		MessageDispatcherServlet servlet = new PaForNodeMessageDispatcherServlet();
 		servlet.setApplicationContext(applicationContext);
-		servlet.setTransformWsdlLocations(true);
 		return new ServletRegistrationBean<>(servlet, "/ws/*", SoapTransportUtils.PATH_CANALE_INTERNO);
 	}
 
@@ -82,13 +81,15 @@ public class WsConfig implements WsConfigurer {
 	 * Nome di bean richiesto da {@code MessageDispatcherServlet} ({@code
 	 * DEFAULT_WSDL_DEFINITION_HANDLER_ADAPTER_BEAN_NAME}, verificato sui sorgenti della
 	 * libreria): lo recupera per nome durante l'inizializzazione (altrimenti ne crea uno di
-	 * default) e gli applica da solo {@code transformLocations}/{@code
-	 * transformSchemaLocations} — non serve impostarli qui. Vedi Javadoc di {@link
-	 * PaForNodeWsdlDefinitionHandlerAdapter} (issue #10, finding #3 di revisione).
+	 * default). La configurazione di un bean dichiarato dall'applicazione resta quella della
+	 * dichiarazione: la riscrittura degli indirizzi del WSDL va attivata qui. Vedi Javadoc di
+	 * {@link PaForNodeWsdlDefinitionHandlerAdapter}.
 	 */
 	@Bean(name = "wsdlDefinitionHandlerAdapter")
 	public WsdlDefinitionHandlerAdapter wsdlDefinitionHandlerAdapter() {
-		return new PaForNodeWsdlDefinitionHandlerAdapter();
+		PaForNodeWsdlDefinitionHandlerAdapter adapter = new PaForNodeWsdlDefinitionHandlerAdapter();
+		adapter.setTransformLocations(true);
+		return adapter;
 	}
 
 	/**

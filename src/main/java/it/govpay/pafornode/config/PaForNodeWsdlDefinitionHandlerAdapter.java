@@ -38,7 +38,8 @@ import it.govpay.pafornode.gde.SoapTransportUtils;
  *
  * <p>Registrato con il nome di bean che {@code MessageDispatcherServlet} si aspetta
  * ({@code wsdlDefinitionHandlerAdapter}, vedi {@code WsConfig}) — la libreria lo recupera per
- * nome durante l'inizializzazione, non serve altro wiring.</p>
+ * nome durante l'inizializzazione e ne mantiene la configurazione: la riscrittura degli
+ * indirizzi ({@code transformLocations}) si attiva sulla dichiarazione del bean.</p>
  */
 public class PaForNodeWsdlDefinitionHandlerAdapter extends WsdlDefinitionHandlerAdapter {
 

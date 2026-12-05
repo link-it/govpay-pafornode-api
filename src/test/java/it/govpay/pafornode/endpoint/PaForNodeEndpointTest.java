@@ -8,6 +8,11 @@ import java.io.ByteArrayOutputStream;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CountDownLatch;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -87,7 +92,7 @@ import it.govpay.pafornode.rpt.RptAttivazioneService;
  * in {@code PaForNodeEndpoint} e' esercitato per davvero, non bypassato da un'autenticazione
  * assente.
  */
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "govpay.pendenze.attesa-massima-blocco=2s")
 @ActiveProfiles("test")
 class PaForNodeEndpointTest {
 
@@ -667,6 +672,74 @@ class PaForNodeEndpointTest {
 				"<faultCode>PAA_PAGAMENTO_DUPLICATO</faultCode>");
 		assertThat(jdbcTemplate.queryForObject("select count(*) from rpt where iuv = ?",
 				Integer.class, identificativi.iuv())).isZero();
+	}
+
+	@Test
+	void paSendRTRileggeLoStatoCambiatoPrimaDelLock() {
+		IdentificativiPagamento identificativi = creaPendenza("doc-sendrt-race", 16.00);
+		Mockito.doAnswer(invocation -> {
+			var risultato = entityManager.createQuery(
+					"select p from Pendenza p where p.idDominio = :dominio and p.iuv = :iuv",
+					Pendenza.class)
+					.setParameter("dominio", idDominio).setParameter("iuv", identificativi.iuv())
+					.getResultStream().findFirst();
+			TransactionTemplate altraTransazione = new TransactionTemplate(transactionManager);
+			altraTransazione.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+			altraTransazione.executeWithoutResult(status -> assertThat(jdbcTemplate.update(
+					"update versamenti set stato_versamento = 'ANOMALO' where iuv_versamento = ?",
+					identificativi.iuv())).isEqualTo(1));
+			return risultato;
+		}).when(pendenzaRepository).findByIdDominioAndIuv(idDominio, identificativi.iuv());
+
+		ResponseEntity<String> risposta = invia(envelopeSendRT(COD_DOMINIO, COD_INTERMEDIARIO, COD_STAZIONE,
+				"receipt-" + identificativi.iuv(), COD_DOMINIO, identificativi.iuv(), 16.00, 1, 16.00));
+
+		assertThat(risposta.getBody()).contains("<outcome>OK</outcome>");
+		// Pendenza gia' conclusa al momento del lock: la ricevuta la segna come anomala.
+		assertThat(jdbcTemplate.queryForObject("select anomalo from versamenti where iuv_versamento = ?",
+				Boolean.class, identificativi.iuv())).isTrue();
+	}
+
+	@Test
+	void attivazioneERicevutaSuUnaPosizioneOccupataRispondonoSystemErrorSenzaScrivere() throws Exception {
+		IdentificativiPagamento identificativi = creaPendenza("doc-occupata", 16.00);
+		CountDownLatch presa = new CountDownLatch(1);
+		CountDownLatch rilascia = new CountDownLatch(1);
+		ExecutorService titolare = Executors.newSingleThreadExecutor();
+		try {
+			Future<?> blocco = titolare.submit(() -> new TransactionTemplate(transactionManager)
+					.executeWithoutResult(status -> {
+						assertThat(posizioneDebitoriaService.bloccaPosizione("APP-TEST",
+								"APP-TEST" + COD_DOMINIO + "doc-occupata")).isTrue();
+						presa.countDown();
+						try {
+							rilascia.await(60, TimeUnit.SECONDS);
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+						}
+					}));
+			assertThat(presa.await(5, TimeUnit.SECONDS)).isTrue();
+
+			String attivazione = invia(envelopeGetPayment(COD_DOMINIO, COD_INTERMEDIARIO, COD_STAZIONE,
+					COD_DOMINIO, identificativi.numeroAvviso())).getBody();
+			String ricevuta = invia(envelopeSendRT(COD_DOMINIO, COD_INTERMEDIARIO, COD_STAZIONE,
+					"receipt-" + identificativi.iuv(), COD_DOMINIO, identificativi.iuv(), 16.00, 1, 16.00)).getBody();
+
+			assertThat(List.of(attivazione, ricevuta)).allSatisfy(risposta -> assertThat(risposta)
+					.contains("<outcome>KO</outcome>", "<faultCode>PAA_SYSTEM_ERROR</faultCode>",
+							"Posizione debitoria occupata"));
+			rilascia.countDown();
+			blocco.get(5, TimeUnit.SECONDS);
+		} finally {
+			rilascia.countDown();
+			titolare.shutdownNow();
+		}
+		assertThat(jdbcTemplate.queryForObject("select count(*) from rpt where iuv = ?", Integer.class,
+				identificativi.iuv())).isZero();
+		assertThat(jdbcTemplate.queryForObject("select count(*) from pagamenti where iuv = ?", Integer.class,
+				identificativi.iuv())).isZero();
+		assertThat(jdbcTemplate.queryForObject("select stato_versamento from versamenti where iuv_versamento = ?",
+				String.class, identificativi.iuv())).isEqualTo("NON_ESEGUITO");
 	}
 
 	private String envelopeSendRT(String idPA, String idBrokerPA, String idStation, String receiptId,

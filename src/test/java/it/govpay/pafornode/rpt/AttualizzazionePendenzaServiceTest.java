@@ -49,7 +49,8 @@ class AttualizzazionePendenzaServiceTest {
 
 	private AttualizzazionePendenzaService service(Duration retention, boolean mandatoria) {
 		return new AttualizzazionePendenzaService(sendClient, verificaClient, pendenzaVerificataMapper,
-				posizioneDebitoriaService, applicazioneRepository, CLOCK, retention, mandatoria);
+				posizioneDebitoriaService, applicazioneRepository,
+				mock(jakarta.persistence.EntityManager.class), CLOCK, retention, mandatoria);
 	}
 
 	private Pendenza pendenza(OffsetDateTime dataValidita, boolean sendAbilitato, OffsetDateTime sendDataAggiornamento) {

@@ -1,20 +1,35 @@
 package it.govpay.pafornode.endpoint;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import it.govpay.pendenze.exception.ModificaConcorrenteException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -29,6 +44,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestTemplate;
 
 import it.govpay.common.entity.ApplicazioneEntity;
@@ -56,13 +74,17 @@ import it.govpay.ec.client.beans.StatoPendenzaVerificata;
 import it.govpay.ec.client.beans.TipoSoggetto;
 import it.govpay.pafornode.gde.PaForNodeGdeService;
 import it.govpay.pafornode.verifica.VerificaClient;
+import it.govpay.pendenze.comando.AggiornamentoPendenza;
+import it.govpay.pendenze.service.CausaleVersamentoCodec;
+import it.govpay.pendenze.service.PosizioneDebitoriaService;
 
 /**
  * Unita' operativa delle pendenze acquisite dal gestionale tramite "Verifica", sulle tre
  * operazioni che la interrogano: richiesta SOAP reale, contesto Spring completo e solo il
  * client del gestionale simulato.
  */
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
+		properties = "govpay.pendenze.attesa-massima-blocco=2s")
 @ActiveProfiles("test")
 class AcquisizionePendenzaDaVerificaTest {
 
@@ -132,9 +154,15 @@ class AcquisizionePendenzaDaVerificaTest {
 	private IbanAccreditoRepository ibanAccreditoRepository;
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+	@Autowired
+	private PosizioneDebitoriaService posizioneDebitoriaService;
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	@MockitoBean
 	private VerificaClient verificaClient;
+	@MockitoBean
+	private it.govpay.pafornode.send.SendClient sendClient;
 	@MockitoBean
 	private PaForNodeGdeService paForNodeGdeService;
 
@@ -297,6 +325,246 @@ class AcquisizionePendenzaDaVerificaTest {
 		assertThat(jdbcTemplate.queryForObject("SELECT importo_totale FROM versamenti", Double.class))
 				.isEqualTo(20.0);
 		assertThat(unitaOperativaDellePosizioni()).containsExactly(idUo);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = Operazione.class, names = { "GET_PAYMENT", "GET_PAYMENT_V2" })
+	void aggiornamentoRichiestoDuranteLAttivazioneAttendeIlCommit(Operazione operazione) throws Exception {
+		PendenzaVerificata aggiornata = pendenzaDaRiacquisire();
+		ExecutorService altro = Executors.newSingleThreadExecutor();
+		try {
+			AtomicReference<Future<?>> aggiornamento = new AtomicReference<>();
+			doAnswer(invocazione -> {
+				aggiornamento.set(altro.submit(() -> inNuovaTransazione(() -> {
+					posizioneDebitoriaService.bloccaPosizioneDellaPendenza("APP-TEST", "pend-verifica");
+					cambiaCausale("aggiornamento successivo");
+				})));
+				assertThatThrownBy(() -> aggiornamento.get().get(500, TimeUnit.MILLISECONDS))
+						.isInstanceOf(TimeoutException.class);
+				return aggiornata;
+			}).when(verificaClient).getAvviso(CONNETTORE_VERIFICA, COD_DOMINIO, numeroAvviso);
+
+			assertThat(invia(operazione)).contains("<outcome>OK</outcome>", "causale acquisita");
+
+			aggiornamento.get().get(10, TimeUnit.SECONDS);
+			assertThat(causale()).isEqualTo("aggiornamento successivo");
+			assertThat(jdbcTemplate.queryForObject("SELECT importo_totale FROM versamenti", Double.class))
+					.isEqualTo(20.0);
+		} finally {
+			altro.shutdownNow();
+		}
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = Operazione.class, names = { "GET_PAYMENT", "GET_PAYMENT_V2" })
+	void attivazioneDuranteUnAnnullamentoAttendeERivalutaLoStato(Operazione operazione) throws Exception {
+		salvaUnitaOperativa("EC", true);
+		rispostaDelGestionale(null, 10, LocalDate.now().plusDays(10));
+		assertThat(invia(Operazione.VERIFY)).contains("<outcome>OK</outcome>");
+		String idPosizione = "APP-TEST" + COD_DOMINIO
+				+ jdbcTemplate.queryForObject("SELECT cod_documento FROM documenti", String.class);
+		CountDownLatch annullata = new CountDownLatch(1);
+		ExecutorService altro = Executors.newSingleThreadExecutor();
+		try {
+			Future<?> annullamento = altro.submit(() -> inNuovaTransazione(() -> {
+				posizioneDebitoriaService.bloccaPosizione("APP-TEST", idPosizione);
+				var opzione = posizioneDebitoriaService
+						.trovaPendenzaPerIdentificativo("APP-TEST", "pend-verifica").orElseThrow()
+						.getOpzionePagamento();
+				posizioneDebitoriaService.annulla("APP-TEST", idPosizione, opzione.getIdOpzionePagamento());
+				annullata.countDown();
+				pausa(1000);
+			}));
+			assertThat(annullata.await(10, TimeUnit.SECONDS)).isTrue();
+
+			String risposta = invia(operazione);
+
+			annullamento.get(10, TimeUnit.SECONDS);
+			assertThat(risposta).contains("<outcome>KO</outcome>", "<faultCode>PAA_PAGAMENTO_ANNULLATO</faultCode>");
+		} finally {
+			altro.shutdownNow();
+		}
+	}
+
+	@Test
+	void connettoreLentoTrattieneLaPosizioneEUnAltraScritturaRinunciaAlTermineDellAttesa() {
+		PendenzaVerificata aggiornata = pendenzaDaRiacquisire();
+		AtomicLong attesa = new AtomicLong();
+		doAnswer(invocazione -> {
+			ExecutorService altro = Executors.newSingleThreadExecutor();
+			try {
+				Future<?> scrittura = altro.submit(() -> {
+					long inizio = System.nanoTime();
+					try {
+						inNuovaTransazione(() -> posizioneDebitoriaService
+								.bloccaPosizioneDellaPendenza("APP-TEST", "pend-verifica"));
+					} finally {
+						attesa.set(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - inizio));
+					}
+				});
+				assertThatThrownBy(() -> scrittura.get(10, TimeUnit.SECONDS))
+						.hasCauseInstanceOf(ModificaConcorrenteException.class);
+			} finally {
+				altro.shutdownNow();
+			}
+			return aggiornata;
+		}).when(verificaClient).getAvviso(CONNETTORE_VERIFICA, COD_DOMINIO, numeroAvviso);
+
+		assertThat(invia(Operazione.GET_PAYMENT)).contains("<outcome>OK</outcome>");
+
+		System.out.println("attesa del blocco con connettore lento: " + attesa.get() + " ms");
+		assertThat(attesa.get()).isBetween(1900L, 5000L);
+	}
+
+	/** Pendenza con validita' decorsa e, nel gestionale, una versione aggiornata. */
+	private PendenzaVerificata pendenzaDaRiacquisire() {
+		salvaUnitaOperativa("EC", true);
+		rispostaDelGestionale(null, 10, LocalDate.now().minusDays(2));
+		assertThat(invia(Operazione.VERIFY)).contains("<outcome>OK</outcome>");
+		rispostaDelGestionale(null, 20, LocalDate.now().plusDays(10));
+		return verificaClient.getAvviso(CONNETTORE_VERIFICA, COD_DOMINIO, numeroAvviso);
+	}
+
+	private void inNuovaTransazione(Runnable operazione) {
+		TransactionTemplate transazione = new TransactionTemplate(transactionManager);
+		transazione.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		transazione.executeWithoutResult(stato -> operazione.run());
+	}
+
+	private void cambiaCausale(String causale) {
+		var base = AggiornamentoPendenza.da(
+				posizioneDebitoriaService.trovaPendenzaPerIdentificativo("APP-TEST", "pend-verifica").orElseThrow());
+		posizioneDebitoriaService.aggiornaPendenza("APP-TEST", "pend-verifica",
+				new AggiornamentoPendenza(base.idPendenza(), base.idTipoPendenza(), base.idTipoVersamento(),
+						base.codificaIuvTipoPendenza(), base.importo(), base.numeroAvviso(), base.dataValidita(),
+						base.dataScadenzaAvviso(), base.voci(), causale));
+	}
+
+	private String causale() {
+		return CausaleVersamentoCodec
+				.decode(jdbcTemplate.queryForObject("SELECT causale_versamento FROM versamenti", String.class));
+	}
+
+	private static void pausa(long millisecondi) {
+		try {
+			Thread.sleep(millisecondi);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	@Test
+	void verificaNonSovrascriveUnAggiornamentoConcorrenteDellaPosizione() {
+		assertThat(rispostaDopoUnaModificaConcorrente(() -> cambiaCausale("causale concorrente"))).contains("<outcome>KO</outcome>", "<faultCode>PAA_SYSTEM_ERROR</faultCode>",
+				"Posizione debitoria occupata");
+
+		assertThat(causale()).isEqualTo("causale concorrente");
+		assertThat(jdbcTemplate.queryForObject("SELECT importo_totale FROM versamenti", Double.class))
+				.isEqualTo(10.0);
+	}
+
+	@Test
+	void verificaNonSovrascriveUnaScritturaConcorrenteSullaSolaPendenza() {
+		String risposta = rispostaDopoUnaModificaConcorrente(() -> assertThat(
+				jdbcTemplate.update("UPDATE versamenti SET descrizione_stato = 'nota concorrente'")).isEqualTo(1));
+
+		assertThat(jdbcTemplate.queryForObject("SELECT descrizione_stato FROM versamenti", String.class))
+				.as(risposta).isEqualTo("nota concorrente");
+	}
+
+	@Test
+	void verificaConImportoSendNonSovrascriveUnaScritturaConcorrenteSullaSolaPendenza() {
+		salvaUnitaOperativa("EC", true);
+		rispostaDelGestionale(null, 10, LocalDate.now().plusDays(10));
+		assertThat(invia(Operazione.VERIFY)).contains("<outcome>OK</outcome>");
+		dominio.setCodConnettoreSend("CONNETTORE-SEND");
+		dominio = dominioRepository.save(dominio);
+		jdbcTemplate.update("UPDATE versamenti SET send_abilitato = true");
+		doAnswer(invocazione -> {
+			TransactionTemplate altra = new TransactionTemplate(transactionManager);
+			altra.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+			altra.executeWithoutResult(stato -> jdbcTemplate
+					.update("UPDATE versamenti SET descrizione_stato = 'nota concorrente'"));
+			return 250L;
+		}).when(sendClient).recuperaImportoNotifica(any(), any(), any());
+
+		String risposta = invia(Operazione.VERIFY);
+
+		verify(sendClient).recuperaImportoNotifica(any(), any(), any());
+		assertThat(risposta).contains("<outcome>OK</outcome>");
+		assertThat(jdbcTemplate.queryForObject("SELECT descrizione_stato FROM versamenti", String.class))
+				.isEqualTo("nota concorrente");
+		assertThat(jdbcTemplate.queryForObject("SELECT send_data_aggiornamento FROM versamenti", String.class))
+				.isNotNull();
+	}
+
+	@Test
+	void verificaConImportoSendNonSovrascriveUnImportoPiuRecente() {
+		salvaUnitaOperativa("EC", true);
+		rispostaDelGestionale(null, 10, LocalDate.now().plusDays(10));
+		assertThat(invia(Operazione.VERIFY)).contains("<outcome>OK</outcome>");
+		dominio.setCodConnettoreSend("CONNETTORE-SEND");
+		dominio = dominioRepository.save(dominio);
+		jdbcTemplate.update("UPDATE versamenti SET send_abilitato = true");
+		OffsetDateTime piuRecente = OffsetDateTime.now().plusMinutes(1).truncatedTo(ChronoUnit.SECONDS);
+		doAnswer(invocazione -> {
+			inNuovaTransazione(() -> posizioneDebitoriaService.registraImportoSend("APP-TEST", "pend-verifica",
+					15.0, piuRecente));
+			return 1000L;
+		}).when(sendClient).recuperaImportoNotifica(any(), any(), any());
+
+		String risposta = invia(Operazione.VERIFY);
+
+		assertThat(risposta).contains("<outcome>KO</outcome>", "<faultCode>PAA_SYSTEM_ERROR</faultCode>",
+				"Posizione debitoria occupata");
+		Map<String, Object> riga = jdbcTemplate
+				.queryForMap("SELECT send_importo_totale, send_data_aggiornamento FROM versamenti");
+		assertThat(((Number) riga.get("send_importo_totale")).doubleValue()).isEqualTo(15.0);
+		assertThat(jdbcTemplate.queryForObject("SELECT send_data_aggiornamento FROM versamenti",
+				OffsetDateTime.class).toLocalDateTime()).isEqualTo(piuRecente.toLocalDateTime());
+	}
+
+	@ParameterizedTest
+	@EnumSource(Operazione.class)
+	void riacquisizioneEImportoSendSiApplicanoEntrambi(Operazione operazione) {
+		salvaUnitaOperativa("EC", true);
+		rispostaDelGestionale(null, 10, LocalDate.now().minusDays(2));
+		assertThat(invia(operazione)).contains("<outcome>OK</outcome>");
+		dominio.setCodConnettoreSend("CONNETTORE-SEND");
+		dominio = dominioRepository.save(dominio);
+		jdbcTemplate.update("UPDATE versamenti SET send_abilitato = true");
+		rispostaDelGestionale(null, 20, LocalDate.now().plusDays(10));
+		when(sendClient.recuperaImportoNotifica(any(), any(), any())).thenReturn(250L);
+
+		String risposta = invia(operazione);
+
+		assertThat(risposta).contains("<outcome>OK</outcome>", "causale acquisita");
+		verify(sendClient).recuperaImportoNotifica(any(), any(), any());
+		Map<String, Object> riga = jdbcTemplate.queryForMap(
+				"SELECT importo_totale, send_importo_totale, send_data_aggiornamento FROM versamenti");
+		assertThat(((Number) riga.get("importo_totale")).doubleValue()).isEqualTo(20.0);
+		assertThat(((Number) riga.get("send_importo_totale")).doubleValue()).isEqualTo(2.5);
+		assertThat(riga.get("send_data_aggiornamento")).isNotNull();
+	}
+
+	/**
+	 * Verifica su una pendenza con validita' decorsa, con una modifica confermata da un'altra
+	 * transazione mentre il gestionale sta rispondendo.
+	 */
+	private String rispostaDopoUnaModificaConcorrente(Runnable modifica) {
+		rispostaDelGestionale(null, 10, LocalDate.now().minusDays(2));
+		salvaUnitaOperativa("EC", true);
+		assertThat(invia(Operazione.VERIFY)).contains("<outcome>OK</outcome>");
+
+		rispostaDelGestionale(null, 20, LocalDate.now().plusDays(10));
+		PendenzaVerificata aggiornata = verificaClient.getAvviso(CONNETTORE_VERIFICA, COD_DOMINIO, numeroAvviso);
+		doAnswer(invocazione -> {
+			TransactionTemplate altra = new TransactionTemplate(transactionManager);
+			altra.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+			altra.executeWithoutResult(stato -> modifica.run());
+			return aggiornata;
+		}).when(verificaClient).getAvviso(CONNETTORE_VERIFICA, COD_DOMINIO, numeroAvviso);
+		return invia(Operazione.VERIFY);
 	}
 
 	private Long salvaUnitaOperativa(String codUo, boolean abilitata) {

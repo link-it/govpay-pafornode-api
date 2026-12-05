@@ -115,6 +115,8 @@ public class PaGetPaymentActivationService {
 		Pendenza pendenza;
 		if (pendenzaEsistente.isPresent()) {
 			pendenza = pendenzaEsistente.get();
+			// La posizione si blocca per prima, poi la pendenza si rilegge sotto lock.
+			posizioneDebitoriaService.bloccaPosizioneDellaPendenza(pendenza.getId());
 			// La prima lettura serve a individuare la pendenza. Rileggila sotto lock prima
 			// dei controlli: un'altra transazione potrebbe averla pagata/annullata nel
 			// frattempo. Un semplice lock non aggiorna lo stato gia' nel persistence

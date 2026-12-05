@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.JAXBException;
@@ -52,6 +54,7 @@ import it.govpay.pafornode.rpt.StatoRpt;
 import it.govpay.pafornode.verifica.ApplicazioneDominioResolver;
 import it.govpay.pendenze.entity.Pendenza;
 import it.govpay.pendenze.entity.Rpt;
+import it.govpay.pendenze.service.PosizioneDebitoriaService;
 import it.govpay.pendenze.repository.PendenzaRepository;
 import it.govpay.pendenze.repository.RptRepository;
 import it.govpay.pafornode.ricevuta.AcquisizioneRicevutaService;
@@ -125,6 +128,8 @@ public class PaSendRTService {
 	private final ApplicazioneDominioResolver applicazioneDominioResolver;
 	private final UtenzaRepository utenzaRepository;
 	private final ApplicazioneRepository applicazioneRepository;
+	private final PosizioneDebitoriaService posizioneDebitoriaService;
+	private final EntityManager entityManager;
 	private final Clock clock;
 	private final JAXBContext jaxbContext;
 	private final JAXBContext jaxbContextV2;
@@ -133,7 +138,8 @@ public class PaSendRTService {
 			DominioRepository dominioRepository, PendenzaRepository pendenzaRepository, RptRepository rptRepository,
 			RptAttivazioneService rptAttivazioneService, AcquisizioneRicevutaService acquisizioneRicevutaService,
 			ApplicazioneDominioResolver applicazioneDominioResolver, UtenzaRepository utenzaRepository,
-			ApplicazioneRepository applicazioneRepository, Clock clock) {
+			ApplicazioneRepository applicazioneRepository, PosizioneDebitoriaService posizioneDebitoriaService,
+			EntityManager entityManager, Clock clock) {
 		this.intermediarioRepository = intermediarioRepository;
 		this.stazioneRepository = stazioneRepository;
 		this.dominioRepository = dominioRepository;
@@ -144,6 +150,8 @@ public class PaSendRTService {
 		this.applicazioneDominioResolver = applicazioneDominioResolver;
 		this.utenzaRepository = utenzaRepository;
 		this.applicazioneRepository = applicazioneRepository;
+		this.posizioneDebitoriaService = posizioneDebitoriaService;
+		this.entityManager = entityManager;
 		this.clock = clock;
 		try {
 			this.jaxbContext = JAXBContext.newInstance(PaSendRTReq.class);
@@ -341,8 +349,11 @@ public class PaSendRTService {
 	 * (serializza le ricevute concorrenti sulla stessa pendenza).
 	 */
 	private Optional<Pendenza> trovaEBloccaPendenza(Long idDominio, String iuv) {
-		return pendenzaRepository.findByIdDominioAndIuv(idDominio, iuv)
-				.flatMap(pendenza -> pendenzaRepository.findByIdForUpdate(pendenza.getId()));
+		return pendenzaRepository.findByIdDominioAndIuv(idDominio, iuv).map(pendenza -> {
+			posizioneDebitoriaService.bloccaPosizioneDellaPendenza(pendenza.getId());
+			entityManager.refresh(pendenza, LockModeType.PESSIMISTIC_WRITE);
+			return pendenza;
+		});
 	}
 
 	/**

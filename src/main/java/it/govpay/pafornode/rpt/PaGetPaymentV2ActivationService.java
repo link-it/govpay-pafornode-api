@@ -109,6 +109,8 @@ public class PaGetPaymentV2ActivationService {
 		Pendenza pendenza;
 		if (pendenzaEsistente.isPresent()) {
 			pendenza = pendenzaEsistente.get();
+			// La posizione si blocca per prima, poi la pendenza si rilegge sotto lock.
+			posizioneDebitoriaService.bloccaPosizioneDellaPendenza(pendenza.getId());
 			entityManager.refresh(pendenza, LockModeType.PESSIMISTIC_WRITE);
 			PaForNodeChecks.verificaPubblicata(pendenza, codDominio, clock);
 			attualizzazionePendenzaService.attualizza(pendenza, dominio, codDominio);

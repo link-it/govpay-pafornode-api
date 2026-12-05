@@ -129,6 +129,9 @@ I driver JDBC non sono inclusi nel jar: vedi [Esecuzione](#esecuzione).
 | `govpay.pafornode.attualizzazione.mandatoria` | `ATTUALIZZAZIONE_MANDATORIA` | `false` | Se `true`, `paGetPayment` su una pendenza scaduta che non si può aggiornare (né dal gestionale né da SEND) risponde `PAA_PAGAMENTO_SCADUTO`; se `false` procede con i dati presenti |
 | `govpay.pafornode.numero-giorni-validita-pendenza` | - | - | Giorni dalla creazione della pendenza usati come `dueDate` della RPT, quando la pendenza non ha né data di validità né data di scadenza dell'avviso. Se non impostata la `dueDate` è `2999-12-31` |
 | `govpay.pafornode.sonda-nav` | - | - | Numeri avviso, separati da virgola, usati dalle sonde di pagoPA: `paVerifyPaymentNotice` risponde subito `PAA_PAGAMENTO_SCONOSCIUTO`, senza altri controlli |
+| `govpay.pendenze.attesa-massima-blocco` | `GOVPAY_PENDENZE_ATTESAMASSIMABLOCCO` | `5s` | Attesa massima di una posizione debitoria occupata da un'altra operazione |
+
+Le operazioni che modificano una pendenza bloccano la sua posizione debitoria fino al termine della transazione: `paGetPayment` e `paGetPaymentV2` dall'inizio, comprese le chiamate al gestionale e a SEND; `paVerifyPaymentNotice` dopo la risposta del connettore. Se l'attesa scade, o i dati sono cambiati nel frattempo, la risposta è `PAA_SYSTEM_ERROR` e non viene salvato nulla.
 
 ### Autenticazione
 

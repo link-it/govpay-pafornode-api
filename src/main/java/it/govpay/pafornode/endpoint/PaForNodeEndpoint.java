@@ -1,5 +1,10 @@
 package it.govpay.pafornode.endpoint;
 
+import jakarta.persistence.LockTimeoutException;
+import jakarta.persistence.OptimisticLockException;
+import jakarta.persistence.PessimisticLockException;
+
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
 import org.springframework.ws.server.endpoint.annotation.PayloadRoot;
@@ -21,6 +26,7 @@ import it.gov.pagopa.pagopa_api.pa.pafornode.PaVerifyPaymentNoticeReq;
 import it.gov.pagopa.pagopa_api.pa.pafornode.PaVerifyPaymentNoticeRes;
 import it.gov.pagopa.pagopa_api.pa.pafornode.CtFaultBean;
 import it.gov.pagopa.pagopa_api.pa.pafornode.StOutcome;
+import it.govpay.pendenze.exception.ModificaConcorrenteException;
 import it.govpay.pafornode.fault.FaultPa;
 import it.govpay.pafornode.fault.NdpException;
 import it.govpay.pafornode.gde.GdeFaultContext;
@@ -50,6 +56,8 @@ public class PaForNodeEndpoint {
 	private static final String NAMESPACE = "http://pagopa-api.pagopa.gov.it/pa/paForNode.xsd";
 	static final String OPERAZIONE_NON_DISPONIBILE = "Operazione non disponibile.";
 
+	private static final String OPERAZIONE_CONCORRENTE = "Posizione debitoria occupata da un'altra operazione: riprovare";
+
 	private final PaVerifyPaymentNoticeService paVerifyPaymentNoticeService;
 	private final PaGetPaymentActivationService paGetPaymentActivationService;
 	private final PaGetPaymentV2ActivationService paGetPaymentV2ActivationService;
@@ -76,7 +84,7 @@ public class PaForNodeEndpoint {
 		} catch (NdpException e) {
 			response = buildFault(e);
 		} catch (RuntimeException e) {
-			response = buildFault(new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+			response = buildFault(erroreDiSistema(e, codDominio));
 		}
 		return response;
 	}
@@ -105,9 +113,21 @@ public class PaForNodeEndpoint {
 		} catch (NdpException e) {
 			response = buildFaultGetPayment(e);
 		} catch (RuntimeException e) {
-			response = buildFaultGetPayment(new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+			response = buildFaultGetPayment(erroreDiSistema(e, codDominio));
 		}
 		return response;
+	}
+
+	/**
+	 * {@code PAA_SYSTEM_ERROR} per un errore non previsto; per un conflitto di concorrenza la
+	 * descrizione e' fissa.
+	 */
+	private static NdpException erroreDiSistema(RuntimeException e, String codDominio) {
+		boolean concorrenza = e instanceof ModificaConcorrenteException || e instanceof ConcurrencyFailureException
+				|| e instanceof PessimisticLockException || e instanceof LockTimeoutException
+				|| e instanceof OptimisticLockException;
+		return new NdpException(FaultPa.PAA_SYSTEM_ERROR, concorrenza ? OPERAZIONE_CONCORRENTE : e.getMessage(),
+				codDominio, e);
 	}
 
 	private static PaGetPaymentRes buildFaultGetPayment(NdpException e) {
@@ -141,7 +161,7 @@ public class PaForNodeEndpoint {
 		} catch (NdpException e) {
 			response = buildFaultGetPaymentV2(e);
 		} catch (RuntimeException e) {
-			response = buildFaultGetPaymentV2(new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+			response = buildFaultGetPaymentV2(erroreDiSistema(e, codDominio));
 		}
 		return response;
 	}
@@ -195,9 +215,9 @@ public class PaForNodeEndpoint {
 		} catch (DataIntegrityViolationException e) {
 			response = buildFaultSendRT(vincolaRptGiaAcquisita(e)
 					? new NdpException(FaultPa.PAA_RECEIPT_DUPLICATA, e.getMessage(), codDominio, e)
-					: new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+					: erroreDiSistema(e, codDominio));
 		} catch (RuntimeException e) {
-			response = buildFaultSendRT(new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+			response = buildFaultSendRT(erroreDiSistema(e, codDominio));
 		}
 		return response;
 	}
@@ -243,9 +263,9 @@ public class PaForNodeEndpoint {
 		} catch (DataIntegrityViolationException e) {
 			response = buildFaultSendRTV2(vincolaRptGiaAcquisita(e)
 					? new NdpException(FaultPa.PAA_RECEIPT_DUPLICATA, e.getMessage(), codDominio, e)
-					: new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+					: erroreDiSistema(e, codDominio));
 		} catch (RuntimeException e) {
-			response = buildFaultSendRTV2(new NdpException(FaultPa.PAA_SYSTEM_ERROR, e.getMessage(), codDominio, e));
+			response = buildFaultSendRTV2(erroreDiSistema(e, codDominio));
 		}
 		return response;
 	}

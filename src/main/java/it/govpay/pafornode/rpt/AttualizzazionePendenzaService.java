@@ -4,6 +4,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -43,10 +47,8 @@ import it.govpay.pendenze.service.PosizioneDebitoriaService;
  * {@link PaGetPaymentActivationService#acquisisciPendenzaAssente}, PRIMA che questo servizio
  * entri in gioco (qui si attualizza una pendenza che esiste gia').
  *
- * <p>Usato solo da {@code paGetPayment} (via {@link PaGetPaymentActivationService}): non
- * ancora da {@code paVerifyPaymentNotice}, che e' {@code @Transactional(readOnly = true)} e
- * richiederebbe prima la stessa estrazione in un servizio scrivente non read-only applicata a
- * {@code paGetPayment} (vedi Javadoc di {@link PaGetPaymentActivationService}).
+ * <p>Le attivazioni usano {@link #attualizza}, su una pendenza gia' sotto lock; {@code
+ * paVerifyPaymentNotice} usa {@link #attualizzaLettaSenzaLock}.
  */
 @Service
 public class AttualizzazionePendenzaService {
@@ -56,13 +58,14 @@ public class AttualizzazionePendenzaService {
 	private final PendenzaVerificataMapper pendenzaVerificataMapper;
 	private final PosizioneDebitoriaService posizioneDebitoriaService;
 	private final ApplicazioneRepository applicazioneRepository;
+	private final EntityManager entityManager;
 	private final Clock clock;
 	private final Duration retentionSend;
 	private final boolean attualizzazioneMandatoria;
 
 	public AttualizzazionePendenzaService(SendClient sendClient, VerificaClient verificaClient,
 			PendenzaVerificataMapper pendenzaVerificataMapper, PosizioneDebitoriaService posizioneDebitoriaService,
-			ApplicazioneRepository applicazioneRepository, Clock clock,
+			ApplicazioneRepository applicazioneRepository, EntityManager entityManager, Clock clock,
 			@Value("${govpay.pafornode.attualizzazione.send-retention:PT1H}") Duration retentionSend,
 			@Value("${govpay.pafornode.attualizzazione.mandatoria:false}") boolean attualizzazioneMandatoria) {
 		this.sendClient = sendClient;
@@ -70,13 +73,28 @@ public class AttualizzazionePendenzaService {
 		this.pendenzaVerificataMapper = pendenzaVerificataMapper;
 		this.posizioneDebitoriaService = posizioneDebitoriaService;
 		this.applicazioneRepository = applicazioneRepository;
+		this.entityManager = entityManager;
 		this.clock = clock;
 		this.retentionSend = retentionSend;
 		this.attualizzazioneMandatoria = attualizzazioneMandatoria;
 	}
 
+	/** Attualizza una pendenza che il chiamante ha gia' letto sotto lock. */
 	@Transactional
 	public void attualizza(Pendenza pendenza, DominioEntity dominio, String codDominio) {
+		esegui(pendenza, dominio, codDominio, new AtomicBoolean(false));
+	}
+
+	/**
+	 * Attualizza una pendenza letta senza lock: i connettori si interrogano senza bloccare e,
+	 * prima della prima scrittura, si blocca la posizione e la pendenza si rilegge sotto lock.
+	 */
+	@Transactional
+	public void attualizzaLettaSenzaLock(Pendenza pendenza, DominioEntity dominio, String codDominio) {
+		esegui(pendenza, dominio, codDominio, new AtomicBoolean(true));
+	}
+
+	private void esegui(Pendenza pendenza, DominioEntity dominio, String codDominio, AtomicBoolean daRileggere) {
 		// Stesso ordine del legacy: nessuna attualizzazione su una pendenza che non e' piu'
 		// NON_ESEGUITO (ESEGUITO/ANNULLATO/ecc. hanno gia' un esito definitivo, inutile e
 		// potenzialmente dannoso interrogare l'ente) ...
@@ -109,7 +127,7 @@ public class AttualizzazionePendenzaService {
 						"Applicazione [" + pendenza.getIdApplicazione() + "] della pendenza non trovata."));
 
 		if (!validitaScaduta) {
-			aggiornaSend(pendenza, applicazione, dominio, codDominio);
+			aggiornaSend(pendenza, applicazione, dominio, codDominio, daRileggere);
 			return;
 		}
 
@@ -117,7 +135,8 @@ public class AttualizzazionePendenzaService {
 		String codConnettoreVerifica = applicazione.getCodConnettoreIntegrazione();
 		boolean verificaConfigurata = codConnettoreVerifica != null && !codConnettoreVerifica.isBlank();
 		if (verificaConfigurata) {
-			attualizzata = riacquisisci(pendenza, applicazione, dominio, codConnettoreVerifica, codDominio);
+			attualizzata = riacquisisci(pendenza, applicazione, dominio, codConnettoreVerifica, codDominio,
+					daRileggere);
 			// Controllato PRIMA di procedere a SEND, non dopo: altrimenti un esito positivo
 			// di SEND maschererebbe il fallimento della Verifica — quando il connettore di
 			// verifica E' configurato (quindi tentato) e l'attualizzazione e' mandatoria, un
@@ -129,7 +148,7 @@ public class AttualizzazionePendenzaService {
 			}
 		}
 		if (sendPrevisto) {
-			attualizzata = aggiornaSend(pendenza, applicazione, dominio, codDominio);
+			attualizzata = aggiornaSend(pendenza, applicazione, dominio, codDominio, daRileggere);
 		}
 		if (!attualizzata && attualizzazioneMandatoria) {
 			throw new NdpException(FaultPa.PAA_PAGAMENTO_SCADUTO, codDominio);
@@ -150,7 +169,7 @@ public class AttualizzazionePendenzaService {
 	 *         catturato qui — solo il recupero della risposta e la sua mappatura lo sono.
 	 */
 	private boolean riacquisisci(Pendenza pendenza, ApplicazioneEntity applicazione, DominioEntity dominio,
-			String codConnettoreVerifica, String codDominio) {
+			String codConnettoreVerifica, String codDominio, AtomicBoolean daRileggere) {
 		PendenzaVerificata risposta;
 		try {
 			risposta = verificaClient.getAvviso(codConnettoreVerifica, dominio.getCodDominio(),
@@ -172,6 +191,7 @@ public class AttualizzazionePendenzaService {
 			// ANNULLATA/SCADUTA.
 			return false;
 		}
+		rileggiSottoBlocco(pendenza, daRileggere);
 		AggiornamentoPendenza comando;
 		try {
 			comando = pendenzaVerificataMapper.toAggiornamentoPendenza(pendenza, risposta.getPendenza(),
@@ -187,15 +207,26 @@ public class AttualizzazionePendenzaService {
 	}
 
 	/**
+	 * Prima di scrivere su una pendenza letta senza lock si blocca la posizione, poi la
+	 * pendenza si rilegge sotto lock: la risposta del connettore si applica ai dati correnti.
+	 */
+	private void rileggiSottoBlocco(Pendenza pendenza, AtomicBoolean daRileggere) {
+		if (daRileggere.getAndSet(false)) {
+			posizioneDebitoriaService.bloccaPosizioneDellaPendenza(pendenza.getId());
+			entityManager.refresh(pendenza, LockModeType.PESSIMISTIC_WRITE);
+		}
+	}
+
+	/**
 	 * Interroga SEND per le spese di notifica. Un errore di SEND e' un fault solo se
 	 * l'attualizzazione e' mandatoria, altrimenti si prosegue con l'importo gia' noto.
 	 *
 	 * @return {@code true} se le spese sono state acquisite o sono ancora entro la retention
 	 */
 	private boolean aggiornaSend(Pendenza pendenza, ApplicazioneEntity applicazione, DominioEntity dominio,
-			String codDominio) {
+			String codDominio, AtomicBoolean daRileggere) {
 		try {
-			attualizzaSend(pendenza, applicazione, dominio, OffsetDateTime.now(clock));
+			attualizzaSend(pendenza, applicazione, dominio, OffsetDateTime.now(clock), daRileggere);
 			return true;
 		} catch (RestClientException e) {
 			if (attualizzazioneMandatoria) {
@@ -206,7 +237,7 @@ public class AttualizzazionePendenzaService {
 	}
 
 	private void attualizzaSend(Pendenza pendenza, ApplicazioneEntity applicazione, DominioEntity dominio,
-			OffsetDateTime oggi) {
+			OffsetDateTime oggi, AtomicBoolean daRileggere) {
 		OffsetDateTime ultimoAggiornamento = pendenza.getSendDataAggiornamento();
 		if (ultimoAggiornamento != null && ultimoAggiornamento.plus(retentionSend).isAfter(oggi)) {
 			return;
@@ -216,6 +247,7 @@ public class AttualizzazionePendenzaService {
 		long centesimi = sendClient.recuperaImportoNotifica(dominio.getCodConnettoreSend(), dominio.getCodDominio(),
 				noticeCode);
 		double euro = centesimi / 100.0;
+		rileggiSottoBlocco(pendenza, daRileggere);
 		posizioneDebitoriaService.registraImportoSend(applicazione.getCodApplicazione(), pendenza.getIdPendenza(),
 				euro, oggi);
 	}

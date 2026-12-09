@@ -36,7 +36,6 @@ import it.govpay.pendenze.entity.Pendenza;
 import it.govpay.pendenze.entity.PosizioneDebitoria;
 import it.govpay.pendenze.repository.PagamentoRepository;
 import it.govpay.pendenze.repository.PendenzaRepository;
-import it.govpay.pendenze.service.CausaleVersamentoCodec;
 import it.govpay.pendenze.service.PosizioneDebitoriaService;
 
 /**
@@ -126,7 +125,7 @@ public class PaVerifyPaymentNoticeService {
 		if (pendenzaEsistente.isPresent()) {
 			pendenza = pendenzaEsistente.get();
 			PaForNodeChecks.verificaPubblicata(pendenza, codDominio, clock);
-			attualizzazionePendenzaService.attualizza(pendenza, dominio, codDominio);
+			attualizzazionePendenzaService.attualizzaLettaSenzaLock(pendenza, dominio, codDominio);
 		} else {
 			pendenza = acquisisciPendenzaAssente(dominio, iuv, numeroAvviso, codDominio);
 		}
@@ -158,8 +157,8 @@ public class PaVerifyPaymentNoticeService {
 
 	private PaVerifyPaymentNoticeRes buildRispostaPositiva(Pendenza pendenza, DominioEntity dominio) {
 		PosizioneDebitoria posizione = pendenza.getOpzionePagamento().getPosizioneDebitoria();
-		String causale = CausaleVersamentoCodec.decode(pendenza.getCausaleVersamento());
-		String descrizione = causale != null ? causale : posizione.getDescrizione();
+		String causale = pendenza.getCausaleVersamento();
+		String descrizione = causale != null && !causale.isBlank() ? causale : posizione.getDescrizione();
 
 		PaVerifyPaymentNoticeRes response = new PaVerifyPaymentNoticeRes();
 		response.setOutcome(StOutcome.OK);

@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import it.gov.pagopa.pagopa_api.pa.pafornode.CtPaymentPAV2;
 import it.gov.pagopa.pagopa_api.pa.pafornode.CtTransferPAV2;
@@ -75,6 +78,29 @@ class CtPaymentPaV2BuilderTest {
 		pendenza.addVocePendenza(voce);
 
 		return pendenza;
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Tassa rifiuti 2026 – città: perché «saldo» € 12,50", "01 VEFSSSAyMDI2" })
+	void laCausaleInChiaroArrivaInvariataNellaDescription(String causale) {
+		Pendenza pendenza = pendenzaConUnaVoce(16.00, null);
+		pendenza.setCausaleVersamento(causale);
+
+		CtPaymentPAV2 ctPayment = builder.costruisci(pendenza, dominio(), null);
+
+		assertThat(ctPayment.getDescription()).isEqualTo(causale);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = " ")
+	void senzaCausaleLaDescriptionEQuellaDellaPosizione(String causale) {
+		Pendenza pendenza = pendenzaConUnaVoce(16.00, null);
+		pendenza.setCausaleVersamento(causale);
+
+		CtPaymentPAV2 ctPayment = builder.costruisci(pendenza, dominio(), null);
+
+		assertThat(ctPayment.getDescription()).isEqualTo("Descrizione posizione");
 	}
 
 	@Test

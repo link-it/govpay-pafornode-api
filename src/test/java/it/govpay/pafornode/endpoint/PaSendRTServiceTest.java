@@ -74,7 +74,8 @@ class PaSendRTServiceTest {
 	private final PaSendRTService service = new PaSendRTService(intermediarioRepository, stazioneRepository,
 			dominioRepository, pendenzaRepository, rptRepository, rptAttivazioneService,
 			acquisizioneRicevutaService, applicazioneDominioResolver, utenzaRepository, applicazioneRepository,
-			Clock.systemDefaultZone());
+			mock(it.govpay.pendenze.service.PosizioneDebitoriaService.class),
+			mock(jakarta.persistence.EntityManager.class), Clock.systemDefaultZone());
 
 	@AfterEach
 	void pulisciContestoSicurezza() {
@@ -218,7 +219,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(COD_DOMINIO, IUV, "receipt-1"))
 				.thenReturn(Optional.of(new Rpt()));
 
@@ -241,7 +241,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		Rpt rptInAttesa = new Rpt();
 		rptInAttesa.setXmlRpt(new byte[] { 1 });
@@ -281,7 +280,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		when(rptRepository.findByIdVersamentoAndStatoAndModelloPagamento(1L, "RPT_ACCETTATA_NODO",
 				RptAttivazioneService.MODELLO_PAGAMENTO_ATTIVATO_PRESSO_PSP)).thenReturn(Optional.empty());
@@ -310,7 +308,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		// La riga di altro modello ESISTE in RPT_ACCETTATA_NODO, ma la query e' filtrata
 		// per modello ATTIVATO_PRESSO_PSP: deve restituire vuoto comunque.
@@ -340,7 +337,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		when(rptRepository.findByIdVersamentoAndStatoAndModelloPagamento(1L, "RPT_ACCETTATA_NODO",
 				RptAttivazioneService.MODELLO_PAGAMENTO_ATTIVATO_PRESSO_PSP)).thenReturn(Optional.empty());
@@ -368,7 +364,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		when(rptRepository.findByIdVersamentoAndStatoAndModelloPagamento(1L, "RPT_ACCETTATA_NODO",
 				RptAttivazioneService.MODELLO_PAGAMENTO_ATTIVATO_PRESSO_PSP)).thenReturn(Optional.empty());
@@ -396,7 +391,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		when(rptRepository.findByIdVersamentoAndStato(1L, "RPT_ACCETTATA_NODO")).thenReturn(Optional.empty());
 		when(rptRepository.existsByIdVersamento(1L)).thenReturn(false);
@@ -422,7 +416,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		when(rptRepository.findByIdVersamentoAndStato(1L, "RPT_ACCETTATA_NODO")).thenReturn(Optional.empty());
 		Rpt rptSeconda = new Rpt();
@@ -447,7 +440,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		Rpt rptInAttesa = new Rpt();
 		rptInAttesa.setXmlRpt(new byte[] { 1 });
@@ -477,7 +469,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		Rpt rptInAttesa = new Rpt();
 		rptInAttesa.setXmlRpt(new byte[] { 1 });
@@ -507,7 +498,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		Rpt rptInAttesa = new Rpt();
 		rptInAttesa.setXmlRpt(new byte[] { 1 });
@@ -536,7 +526,6 @@ class PaSendRTServiceTest {
 		pendenza.setId(1L);
 		pendenza.setIuv(IUV);
 		when(pendenzaRepository.findByIdDominioAndIuv(any(), any())).thenReturn(Optional.of(pendenza));
-		when(pendenzaRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(pendenza));
 		when(rptRepository.findByCodDominioAndIuvAndIur(any(), any(), any())).thenReturn(Optional.empty());
 		Rpt rptInAttesa = new Rpt();
 		rptInAttesa.setXmlRpt(new byte[] { 1 });

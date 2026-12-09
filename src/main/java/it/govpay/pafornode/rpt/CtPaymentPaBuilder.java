@@ -21,7 +21,6 @@ import it.govpay.pendenze.entity.Pendenza;
 import it.govpay.pendenze.entity.PosizioneDebitoria;
 import it.govpay.pendenze.entity.Debitore;
 import it.govpay.pendenze.entity.VocePendenza;
-import it.govpay.pendenze.service.CausaleVersamentoCodec;
 
 /**
  * {@code CtPaymentPA} dell'operazione {@code paGetPayment} (V1), analisi completa del
@@ -50,8 +49,8 @@ public class CtPaymentPaBuilder {
 
 	public CtPaymentPA costruisci(Pendenza pendenza, DominioEntity dominio, StTransferType transferType) {
 		PosizioneDebitoria posizione = pendenza.getOpzionePagamento().getPosizioneDebitoria();
-		String causale = CausaleVersamentoCodec.decode(pendenza.getCausaleVersamento());
-		String descrizione = causale != null ? causale : posizione.getDescrizione();
+		String causale = pendenza.getCausaleVersamento();
+		String descrizione = causale != null && !causale.isBlank() ? causale : posizione.getDescrizione();
 
 		CtPaymentPA ctPayment = new CtPaymentPA();
 		ctPayment.setCreditorReferenceId(pendenza.getIuv());

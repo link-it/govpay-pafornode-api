@@ -15,7 +15,6 @@ import it.govpay.pendenze.entity.Pendenza;
 import it.govpay.pendenze.entity.PdDebitore;
 import it.govpay.pendenze.model.StatoOpzionePagamento;
 import it.govpay.pendenze.model.StatoPendenza;
-import it.govpay.pendenze.service.CausaleVersamentoCodec;
 
 /**
  * Mappatura {@code OpzionePagamento}/{@code Pendenza} (v3-nativo, govpay-common-pendenze)
@@ -114,10 +113,10 @@ final class OpzionePagamentoResponseMapper {
 		return scaduta ? EnumInstallment.POI_EXPIRED_UNPAID : EnumInstallment.POI_UNPAID;
 	}
 
-	/** Causale decodificata se leggibile, altrimenti la descrizione della posizione — stesso principio di {@code PaVerifyPaymentNoticeService}. */
+	/** Causale della pendenza (in chiaro) se valorizzata, altrimenti la descrizione della posizione — stesso principio di {@code PaVerifyPaymentNoticeService}. */
 	private static String descrizione(Pendenza pendenza) {
-		String causale = CausaleVersamentoCodec.decode(pendenza.getCausaleVersamento());
-		return causale != null ? causale : pendenza.getOpzionePagamento().getPosizioneDebitoria().getDescrizione();
+		String causale = pendenza.getCausaleVersamento();
+		return causale != null && !causale.isBlank() ? causale : pendenza.getOpzionePagamento().getPosizioneDebitoria().getDescrizione();
 	}
 
 	private static String descrizione(OpzionePagamento opzione) {

@@ -11,6 +11,9 @@ import java.time.ZoneId;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import it.govpay.pafornode.odp.api.model.EnumInstallment;
 import it.govpay.pafornode.odp.api.model.EnumPo;
@@ -127,6 +130,29 @@ class OpzionePagamentoResponseMapperTest {
 		PaymentOption opzione = unicaOpzione(posizione);
 		assertThat(opzione.getAmount()).isEqualTo(5050L);
 		assertThat(opzione.getInstallments()).extracting(i -> i.getAmount()).containsExactly(4050L, 1000L);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Tassa rifiuti 2026 – città: perché «saldo» € 12,50", "01 VEFSSSAyMDI2" })
+	void laCausaleInChiaroArrivaInvariataNellaDescription(String causale) {
+		Pendenza pendenza = pendenza(StatoPendenza.NON_ESEGUITO, DOMANI, 10);
+		pendenza.setCausaleVersamento(causale);
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE, null, pendenza);
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getDescription()).isEqualTo(causale);
+		assertThat(opzione.getInstallments().get(0).getDescription()).isEqualTo(causale);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = " ")
+	void senzaCausaleLaDescriptionEQuellaDellaPosizione(String causale) {
+		Pendenza pendenza = pendenza(StatoPendenza.NON_ESEGUITO, DOMANI, 10);
+		pendenza.setCausaleVersamento(causale);
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE, null, pendenza);
+
+		assertThat(unicaOpzione(posizione).getInstallments().get(0).getDescription()).isEqualTo("Posizione di test");
 	}
 
 	private PaymentOption unicaOpzione(PosizioneDebitoria posizione) {

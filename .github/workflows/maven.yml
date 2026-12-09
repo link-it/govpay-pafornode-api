@@ -500,7 +500,7 @@ jobs:
           artifacts/govpay-pafornode-api-${{ github.ref_name }}.jar
           release-reports-${{ github.ref_name }}.zip
       env:
-        GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+        GITHUB_TOKEN: ${{ github.token }}
 
   docker:
     runs-on: ubuntu-latest
@@ -584,7 +584,7 @@ jobs:
     - name: Allega i report della scansione alla release
       if: ${{ always() && hashFiles('image-scan-report/riepilogo.md') != '' }}
       env:
-        GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         ZIP="image-scan-report-${{ steps.version.outputs.VERSION }}.zip"

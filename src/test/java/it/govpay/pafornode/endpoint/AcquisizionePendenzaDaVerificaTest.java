@@ -75,7 +75,6 @@ import it.govpay.ec.client.beans.TipoSoggetto;
 import it.govpay.pafornode.gde.PaForNodeGdeService;
 import it.govpay.pafornode.verifica.VerificaClient;
 import it.govpay.pendenze.comando.AggiornamentoPendenza;
-import it.govpay.pendenze.service.CausaleVersamentoCodec;
 import it.govpay.pendenze.service.PosizioneDebitoriaService;
 
 /**
@@ -255,6 +254,28 @@ class AcquisizionePendenzaDaVerificaTest {
 
 		assertThat(risposta).contains("<outcome>OK</outcome>").doesNotContain("officeName");
 		assertThat(unitaOperativaDellePosizioni()).containsExactly(idEc);
+	}
+
+	static Stream<Arguments> causaliInChiaro() {
+		return Arrays.stream(Operazione.values()).flatMap(operazione -> Stream.of(
+				arguments(operazione, "Tassa rifiuti 2026 – città: perché «saldo» € 12,50"),
+				arguments(operazione, "01 VEFSSSAyMDI2")));
+	}
+
+	/**
+	 * La causale acquisita dal gestionale si salva in chiaro, cosi' com'e', e torna invariata
+	 * nella risposta al Nodo, anche quando somiglia al vecchio formato codificato ("01 " + base64).
+	 */
+	@ParameterizedTest
+	@MethodSource("causaliInChiaro")
+	void causaleAcquisitaSalvataInChiaroERestituitaInvariata(Operazione operazione, String causale) {
+		salvaUnitaOperativa("EC", true);
+		rispostaDelGestionale(null, 10, null, causale);
+
+		String risposta = invia(operazione);
+
+		assertThat(risposta).contains("<outcome>OK</outcome>", ">" + causale + "<");
+		assertThat(causale()).isEqualTo(causale);
 	}
 
 	static Stream<Arguments> unitaOperativeEsplicite() {
@@ -441,8 +462,7 @@ class AcquisizionePendenzaDaVerificaTest {
 	}
 
 	private String causale() {
-		return CausaleVersamentoCodec
-				.decode(jdbcTemplate.queryForObject("SELECT causale_versamento FROM versamenti", String.class));
+		return jdbcTemplate.queryForObject("SELECT causale_versamento FROM versamenti", String.class);
 	}
 
 	private static void pausa(long millisecondi) {
@@ -577,6 +597,11 @@ class AcquisizionePendenzaDaVerificaTest {
 	}
 
 	private void rispostaDelGestionale(String idUnitaOperativa, int importo, LocalDate dataValidita) {
+		rispostaDelGestionale(idUnitaOperativa, importo, dataValidita, "causale acquisita");
+	}
+
+	private void rispostaDelGestionale(String idUnitaOperativa, int importo, LocalDate dataValidita,
+			String causale) {
 		Soggetto soggetto = new Soggetto();
 		soggetto.setTipo(TipoSoggetto.F);
 		soggetto.setIdentificativo("RSSMRA80A01H501U");
@@ -595,7 +620,7 @@ class AcquisizionePendenzaDaVerificaTest {
 		pendenza.setIdDominio(COD_DOMINIO);
 		pendenza.setIdUnitaOperativa(idUnitaOperativa);
 		pendenza.setNumeroAvviso(numeroAvviso);
-		pendenza.setCausale("causale acquisita");
+		pendenza.setCausale(causale);
 		pendenza.setSoggettoPagatore(soggetto);
 		pendenza.setImporto(BigDecimal.valueOf(importo));
 		pendenza.setDataValidita(dataValidita);

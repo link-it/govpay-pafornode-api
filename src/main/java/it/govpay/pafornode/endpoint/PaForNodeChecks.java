@@ -20,6 +20,7 @@ import it.govpay.common.auth.spi.AuthType;
 import it.govpay.pafornode.fault.FaultPa;
 import it.govpay.pafornode.fault.NdpException;
 import it.govpay.pafornode.gde.SoapTransportUtils;
+import it.govpay.pafornode.security.AutenticazioneCanaleNodo;
 import it.govpay.pafornode.security.PaForNodePrincipalLoader;
 import it.govpay.pendenze.entity.OpzionePagamento;
 import it.govpay.pendenze.entity.Pagamento;
@@ -96,15 +97,19 @@ public final class PaForNodeChecks {
 	 * vero, indipendentemente dal path: queste tre operazioni devono SEMPRE essere
 	 * autenticate con un metodo da intermediario (SSL/SSL_HEADER/HEADER), mai da utenza
 	 * applicativa.
+	 *
+	 * <p>Eccezione per gli ambienti di prova: con {@code govpay.pafornode.nodo.basic.enabled}
+	 * e' ammesso anche BASIC (vedi {@link AutenticazioneCanaleNodo}); il confronto
+	 * principal/intermediario che segue resta obbligatorio.
 	 */
-	public static void verificaCanaleNodo(String codDominio) {
+	public static void verificaCanaleNodo(String codDominio, AutenticazioneCanaleNodo autenticazioneCanaleNodo) {
 		HttpServletRequest request = SoapTransportUtils.currentHttpServletRequest();
 		if (SoapTransportUtils.isPathCanaleInterno(request)) {
 			throw new NdpException(FaultPa.PAA_SYSTEM_ERROR,
 					"Operazione non disponibile sul canale interno.", codDominio);
 		}
 		AuthType authType = request != null ? AuthTypeAccessor.current(request) : null;
-		if (PaForNodePrincipalLoader.autenticaUtenzaApplicativa(authType)) {
+		if (!autenticazioneCanaleNodo.metodoAmmesso(authType)) {
 			throw new NdpException(FaultPa.PAA_SYSTEM_ERROR,
 					"Autorizzazione fallita: metodo di autenticazione non ammesso per questa operazione.",
 					codDominio);

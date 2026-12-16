@@ -5,11 +5,16 @@ import java.util.List;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import it.govpay.common.auth.spi.AuthType;
 import it.govpay.common.auth.spi.AuthenticatedSubject;
 import it.govpay.common.auth.spi.GovpayPrincipalLoader;
 import it.govpay.common.entity.IntermediarioEntity;
+import it.govpay.pafornode.gde.SoapTransportUtils;
 
 /**
  * Implementazione pafornode-api della SPI {@link GovpayPrincipalLoader}, stesso
@@ -41,6 +46,13 @@ import it.govpay.common.entity.IntermediarioEntity;
  * (e viceversa) e un'utenza abilitata ma non applicativa arrivava comunque all'acquisizione RT
  * sul canale interno.
  *
+ * <p>Eccezione per simulazione, sviluppo e collaudo: con {@code
+ * govpay.pafornode.nodo.basic.enabled} una richiesta BASIC che NON arriva sul canale interno
+ * autentica l'intermediario, con la password della colonna {@code intermediari.password}
+ * (hash SHA-512 crypt); sul canale interno BASIC resta un'utenza applicativa. Il path si
+ * legge dalla richiesta corrente ({@link RequestContextHolder}), perche' la SPI non lo passa.
+ * Vedi {@link AutenticazioneCanaleNodo}.
+ *
  * <p>Registrato in tutti i profili, incluso {@code test}: il profilo di test abilita anche il
  * metodo HEADER sul canale Nodo (il piu' semplice da simulare via HTTP, un header anziche' un
  * certificato) proprio per esercitare per davvero la catena di sicurezza e il confronto
@@ -52,20 +64,32 @@ public class PaForNodePrincipalLoader implements GovpayPrincipalLoader {
 
 	private final IntermediarioPrincipalRepository intermediarioPrincipalRepository;
 	private final UtenzaRepository utenzaRepository;
+	private final AutenticazioneCanaleNodo autenticazioneCanaleNodo;
 
 	public PaForNodePrincipalLoader(IntermediarioPrincipalRepository intermediarioPrincipalRepository,
-			UtenzaRepository utenzaRepository) {
+			UtenzaRepository utenzaRepository, AutenticazioneCanaleNodo autenticazioneCanaleNodo) {
 		this.intermediarioPrincipalRepository = intermediarioPrincipalRepository;
 		this.utenzaRepository = utenzaRepository;
+		this.autenticazioneCanaleNodo = autenticazioneCanaleNodo;
 	}
 
 	@Override
 	@Transactional(readOnly = true)
 	public AuthenticatedSubject load(String principal, AuthType authType) {
+		if (authType == AuthType.BASIC && autenticazioneCanaleNodo.isBasicAbilitato()
+				&& !SoapTransportUtils.isPathCanaleInterno(richiestaCorrente())) {
+			return loadIntermediarioConPassword(principal);
+		}
 		if (autenticaUtenzaApplicativa(authType)) {
 			return loadUtenza(principal);
 		}
 		return loadIntermediario(principal);
+	}
+
+	private static HttpServletRequest richiestaCorrente() {
+		return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+				? attributes.getRequest()
+				: null;
 	}
 
 	/**
@@ -91,6 +115,21 @@ public class PaForNodePrincipalLoader implements GovpayPrincipalLoader {
 		}
 		boolean enabled = Boolean.TRUE.equals(intermediario.getAbilitato());
 		return new AuthenticatedSubject(intermediario.getPrincipal(), null, enabled, List.of());
+	}
+
+	/**
+	 * BASIC sul canale Nodo (solo con {@code govpay.pafornode.nodo.basic.enabled}): la libreria
+	 * confronta la password con {@code intermediari.password}. Senza password l'intermediario
+	 * non si autentica in BASIC.
+	 */
+	private AuthenticatedSubject loadIntermediarioConPassword(String principal) {
+		IntermediarioEntity intermediario = intermediarioPrincipalRepository.findByPrincipal(principal).orElse(null);
+		if (intermediario == null || intermediario.getPassword() == null || intermediario.getPassword().isBlank()) {
+			return null;
+		}
+		boolean enabled = Boolean.TRUE.equals(intermediario.getAbilitato());
+		return new AuthenticatedSubject(intermediario.getPrincipal(), intermediario.getPassword(), enabled,
+				List.of());
 	}
 
 	private AuthenticatedSubject loadUtenza(String principal) {

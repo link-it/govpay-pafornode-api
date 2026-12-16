@@ -28,6 +28,7 @@ import it.govpay.common.auth.AuthTypeAccessor;
 import it.govpay.common.auth.spi.AuthType;
 import it.govpay.common.repository.ApplicazioneRepository;
 import it.govpay.pafornode.gde.SoapTransportUtils;
+import it.govpay.pafornode.security.AutenticazioneCanaleNodo;
 import it.govpay.pafornode.security.PaForNodePrincipalLoader;
 import it.govpay.pafornode.security.UtenzaRepository;
 import it.gov.pagopa.pagopa_api.pa.pafornode.CtPaymentPA;
@@ -130,6 +131,7 @@ public class PaSendRTService {
 	private final ApplicazioneRepository applicazioneRepository;
 	private final PosizioneDebitoriaService posizioneDebitoriaService;
 	private final EntityManager entityManager;
+	private final AutenticazioneCanaleNodo autenticazioneCanaleNodo;
 	private final Clock clock;
 	private final JAXBContext jaxbContext;
 	private final JAXBContext jaxbContextV2;
@@ -139,7 +141,8 @@ public class PaSendRTService {
 			RptAttivazioneService rptAttivazioneService, AcquisizioneRicevutaService acquisizioneRicevutaService,
 			ApplicazioneDominioResolver applicazioneDominioResolver, UtenzaRepository utenzaRepository,
 			ApplicazioneRepository applicazioneRepository, PosizioneDebitoriaService posizioneDebitoriaService,
-			EntityManager entityManager, Clock clock) {
+			EntityManager entityManager, AutenticazioneCanaleNodo autenticazioneCanaleNodo,
+			Clock clock) {
 		this.intermediarioRepository = intermediarioRepository;
 		this.stazioneRepository = stazioneRepository;
 		this.dominioRepository = dominioRepository;
@@ -152,6 +155,7 @@ public class PaSendRTService {
 		this.applicazioneRepository = applicazioneRepository;
 		this.posizioneDebitoriaService = posizioneDebitoriaService;
 		this.entityManager = entityManager;
+		this.autenticazioneCanaleNodo = autenticazioneCanaleNodo;
 		this.clock = clock;
 		try {
 			this.jaxbContext = JAXBContext.newInstance(PaSendRTReq.class);
@@ -319,7 +323,12 @@ public class PaSendRTService {
 		boolean autenticatoConUtenzaApplicativa = PaForNodePrincipalLoader.autenticaUtenzaApplicativa(authType);
 		boolean pathCanaleInterno = SoapTransportUtils.isPathCanaleInterno(request);
 
-		if (pathCanaleInterno != autenticatoConUtenzaApplicativa) {
+		// Canale interno: solo utenze applicative (BASIC/LDAP). Canale Nodo: i metodi da
+		// intermediario, piu' BASIC se abilitato per gli ambienti di prova
+		// (govpay.pafornode.nodo.basic.enabled, vedi AutenticazioneCanaleNodo).
+		boolean metodoAmmesso = pathCanaleInterno ? autenticatoConUtenzaApplicativa
+				: autenticazioneCanaleNodo.metodoAmmesso(authType);
+		if (!metodoAmmesso) {
 			throw new NdpException(FaultPa.PAA_SYSTEM_ERROR,
 					"Autorizzazione fallita: canale e metodo di autenticazione non corrispondono.", codDominio);
 		}

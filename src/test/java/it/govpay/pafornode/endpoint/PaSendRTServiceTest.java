@@ -36,6 +36,7 @@ import it.govpay.common.repository.StazioneRepository;
 import it.govpay.pafornode.fault.FaultPa;
 import it.govpay.pafornode.fault.NdpException;
 import it.govpay.pafornode.rpt.RptAttivazioneService;
+import it.govpay.pafornode.security.AutenticazioneCanaleNodo;
 import it.govpay.pafornode.security.UtenzaRepository;
 import it.govpay.pafornode.verifica.ApplicazioneDominioResolver;
 import it.govpay.pendenze.entity.Pendenza;
@@ -75,7 +76,8 @@ class PaSendRTServiceTest {
 			dominioRepository, pendenzaRepository, rptRepository, rptAttivazioneService,
 			acquisizioneRicevutaService, applicazioneDominioResolver, utenzaRepository, applicazioneRepository,
 			mock(it.govpay.pendenze.service.PosizioneDebitoriaService.class),
-			mock(jakarta.persistence.EntityManager.class), Clock.systemDefaultZone());
+			mock(jakarta.persistence.EntityManager.class), new AutenticazioneCanaleNodo(false),
+			Clock.systemDefaultZone());
 
 	@AfterEach
 	void pulisciContestoSicurezza() {

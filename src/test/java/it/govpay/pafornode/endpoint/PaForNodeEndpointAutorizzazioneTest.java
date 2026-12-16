@@ -24,6 +24,7 @@ import it.govpay.common.repository.UnitaOperativaRepository;
 import it.govpay.pafornode.fault.FaultPa;
 import it.govpay.pafornode.fault.NdpException;
 import it.govpay.pafornode.rpt.AttualizzazionePendenzaService;
+import it.govpay.pafornode.security.AutenticazioneCanaleNodo;
 import it.govpay.pafornode.verifica.ApplicazioneDominioResolver;
 import it.govpay.pafornode.verifica.PendenzaVerificataMapper;
 import it.govpay.pafornode.verifica.VerificaClient;
@@ -65,7 +66,8 @@ class PaForNodeEndpointAutorizzazioneTest {
 	private final PaVerifyPaymentNoticeService service = new PaVerifyPaymentNoticeService(dominioRepository,
 			intermediarioRepository, stazioneRepository, unitaOperativaRepository, pendenzaRepository,
 			pagamentoRepository, attualizzazionePendenzaService, applicazioneDominioResolver, verificaClient,
-			pendenzaVerificataMapper, posizioneDebitoriaService, Clock.systemDefaultZone(), List.of());
+			pendenzaVerificataMapper, posizioneDebitoriaService, Clock.systemDefaultZone(), List.of(),
+			new AutenticazioneCanaleNodo(false));
 
 	@AfterEach
 	void pulisciContestoSicurezza() {

@@ -28,6 +28,7 @@ import it.govpay.pafornode.fault.FaultPa;
 import it.govpay.pafornode.fault.NdpException;
 import it.govpay.pafornode.rpt.AttualizzazionePendenzaService;
 import it.govpay.pafornode.rpt.UnitaOperativaResolver;
+import it.govpay.pafornode.security.AutenticazioneCanaleNodo;
 import it.govpay.pafornode.verifica.ApplicazioneDominioResolver;
 import it.govpay.pafornode.verifica.PendenzaVerificataMapper;
 import it.govpay.pafornode.verifica.VerificaClient;
@@ -71,6 +72,7 @@ public class PaVerifyPaymentNoticeService {
 	private final PendenzaVerificataMapper pendenzaVerificataMapper;
 	private final PosizioneDebitoriaService posizioneDebitoriaService;
 	private final Clock clock;
+	private final AutenticazioneCanaleNodo autenticazioneCanaleNodo;
 	private final List<String> navSondaPagoPA;
 
 	public PaVerifyPaymentNoticeService(DominioRepository dominioRepository,
@@ -79,7 +81,8 @@ public class PaVerifyPaymentNoticeService {
 			PagamentoRepository pagamentoRepository, AttualizzazionePendenzaService attualizzazionePendenzaService,
 			ApplicazioneDominioResolver applicazioneDominioResolver, VerificaClient verificaClient,
 			PendenzaVerificataMapper pendenzaVerificataMapper, PosizioneDebitoriaService posizioneDebitoriaService,
-			Clock clock, @Value("#{'${govpay.pafornode.sonda-nav:}'.split(',')}") List<String> navSondaPagoPA) {
+			Clock clock, @Value("#{'${govpay.pafornode.sonda-nav:}'.split(',')}") List<String> navSondaPagoPA,
+			AutenticazioneCanaleNodo autenticazioneCanaleNodo) {
 		this.dominioRepository = dominioRepository;
 		this.intermediarioRepository = intermediarioRepository;
 		this.stazioneRepository = stazioneRepository;
@@ -93,6 +96,7 @@ public class PaVerifyPaymentNoticeService {
 		this.posizioneDebitoriaService = posizioneDebitoriaService;
 		this.clock = clock;
 		this.navSondaPagoPA = navSondaPagoPA;
+		this.autenticazioneCanaleNodo = autenticazioneCanaleNodo;
 	}
 
 	@Transactional
@@ -105,7 +109,7 @@ public class PaVerifyPaymentNoticeService {
 			throw new NdpException(FaultPa.PAA_PAGAMENTO_SCONOSCIUTO, codDominio);
 		}
 
-		PaForNodeChecks.verificaCanaleNodo(codDominio);
+		PaForNodeChecks.verificaCanaleNodo(codDominio, autenticazioneCanaleNodo);
 		IntermediarioEntity intermediario = intermediarioRepository.findByCodIntermediario(request.getIdBrokerPA())
 				.orElseThrow(() -> new NdpException(FaultPa.PAA_ID_INTERMEDIARIO_ERRATO, codDominio));
 		PaForNodeChecks.verificaPrincipalAutenticato(intermediario, codDominio);

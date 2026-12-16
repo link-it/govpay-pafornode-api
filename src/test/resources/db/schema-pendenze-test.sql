@@ -609,6 +609,7 @@ CREATE TABLE IF NOT EXISTS intermediari (
     principal VARCHAR(255),
     principal_originale VARCHAR(255),
     abilitato BOOLEAN NOT NULL,
+    password VARCHAR(255),
     CONSTRAINT uk_intermediari_cod UNIQUE (cod_intermediario)
 );
 

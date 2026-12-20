@@ -221,4 +221,36 @@ class CtPaymentPaBuilderTest {
 				.isEqualTo("RSSMRA80A01H501U");
 		assertThat(ctPayment.getDebtor().getFullName()).isEqualTo("Mario Rossi");
 	}
+
+	@Test
+	void dueDateDallaScadenzaDellOpzioneSeLaPendenzaNonNeHa() {
+		Pendenza pendenza = pendenzaConUnaVoce(16.00, null);
+		pendenza.getOpzionePagamento().setDataScadenza(java.time.LocalDate.of(2026, 9, 30));
+
+		CtPaymentPA ctPayment = builder.costruisci(pendenza, dominio(), null);
+
+		assertThat(ctPayment.getDueDate()).isEqualTo(java.time.LocalDate.of(2026, 9, 30));
+	}
+
+	@Test
+	void dueDateDallaPiuVicinaTraScadenzaDellaPendenzaEDellOpzione() {
+		Pendenza pendenza = pendenzaConUnaVoce(16.00, null);
+		pendenza.setDataScadenza(java.time.LocalDate.of(2026, 10, 15).atStartOfDay(java.time.ZoneId.of("Europe/Rome")).toOffsetDateTime());
+		pendenza.getOpzionePagamento().setDataScadenza(java.time.LocalDate.of(2026, 9, 30));
+
+		CtPaymentPA ctPayment = builder.costruisci(pendenza, dominio(), null);
+
+		assertThat(ctPayment.getDueDate()).isEqualTo(java.time.LocalDate.of(2026, 9, 30));
+	}
+
+	@Test
+	void dueDatePreferisceLaValiditaAllaScadenzaDellOpzione() {
+		Pendenza pendenza = pendenzaConUnaVoce(16.00, null);
+		pendenza.setDataValidita(java.time.LocalDate.of(2026, 12, 1).atStartOfDay(java.time.ZoneId.of("Europe/Rome")).toOffsetDateTime());
+		pendenza.getOpzionePagamento().setDataScadenza(java.time.LocalDate.of(2026, 9, 30));
+
+		CtPaymentPA ctPayment = builder.costruisci(pendenza, dominio(), null);
+
+		assertThat(ctPayment.getDueDate()).isEqualTo(java.time.LocalDate.of(2026, 12, 1));
+	}
 }

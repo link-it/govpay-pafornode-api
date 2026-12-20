@@ -440,7 +440,7 @@ class AttualizzazionePendenzaServiceTest {
 	@Test
 	void nonFaNullaSeLavvisoEGiaScaduto() {
 		Pendenza pendenza = pendenza(OffsetDateTime.now(CLOCK).minusDays(1), true, null);
-		pendenza.setDataScadenzaAvviso(OffsetDateTime.now(CLOCK).minusDays(1).toLocalDate().atStartOfDay(CLOCK.getZone())
+		pendenza.setDataScadenza(OffsetDateTime.now(CLOCK).minusDays(1).toLocalDate().atStartOfDay(CLOCK.getZone())
 				.toOffsetDateTime());
 		applicazionePersistita("VERIFICA_TEST");
 
@@ -489,5 +489,17 @@ class AttualizzazionePendenzaServiceTest {
 				() -> service(Duration.ofHours(1), true).attualizza(pendenza, dominio(null), COD_DOMINIO))
 				.isInstanceOf(NdpException.class)
 				.extracting(e -> ((NdpException) e).getFault()).isEqualTo(FaultPa.PAA_PAGAMENTO_SCADUTO);
+	}
+
+	@Test
+	void nonFaNullaSeLaScadenzaDellOpzioneEGiaPassata() {
+		Pendenza pendenza = pendenza(OffsetDateTime.now(CLOCK).minusDays(3), true, null);
+		it.govpay.pendenze.entity.OpzionePagamento opzione = new it.govpay.pendenze.entity.OpzionePagamento();
+		opzione.setDataScadenza(java.time.LocalDate.now(CLOCK).minusDays(1));
+		opzione.addPendenza(pendenza);
+
+		service(Duration.ofHours(1), true).attualizza(pendenza, dominio("SEND_TEST"), COD_DOMINIO);
+
+		verifyNoInteractions(sendClient, verificaClient, applicazioneRepository);
 	}
 }

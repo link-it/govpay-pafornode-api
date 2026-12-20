@@ -1388,9 +1388,20 @@ sembrava richiederla, si e' risolto senza).
    `Installment.validFrom` — ma quel campo e' il limite SUPERIORE di validita' prima
    dell'attualizzazione (stesso campo mappato su `dueDate` in
    `PaVerifyPaymentNoticeService`, usato come tale anche in
-   `AttualizzazionePendenzaService`/`DueDateCalculator`), non un inizio validita'. **Fix**:
+   `AttualizzazionePendenzaService`), non un inizio validita'. **Fix**:
    campo omesso (opzionale nello schema pagoPA, nessun equivalente "inizio validita'" per
    singola rata nel modello).
+
+   **Scadenza di rate e opzione.** La scadenza di una rata è quella effettiva della sua pendenza
+   (la prima tra pendenza e opzione), la stessa che decide la pagabilità e che finisce nel
+   `dueDate` della RPT. L'opzione con una scadenza propria la tiene; altrimenti `dueDate` è la
+   più tarda tra le scadenze effettive delle rate e l'opzione risulta scaduta solo dopo quella
+   data. Se una rata non ha alcuna scadenza `dueDate` resta assente (opzionale nello schema
+   pagoPA) e l'opzione non scade mai, perché una rata senza scadenza è sempre pagabile. **Why:**
+   le opzioni create dalla migrazione dalla 3.10.x non hanno scadenza propria (resta sulla
+   pendenza) e leggerla solo dall'opzione le mostrava sempre non scadute e senza data, mentre le
+   rate risultavano scadute; il caso opposto, scadenza solo sull'opzione, lasciava le rate senza
+   data.
 
 ## 3duovicies. Issue #6: terzo giro di revisione, 3 ulteriori difetti corretti (2026-11-04)
 

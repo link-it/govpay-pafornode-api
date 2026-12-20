@@ -458,7 +458,7 @@ class AcquisizionePendenzaDaVerificaTest {
 		posizioneDebitoriaService.aggiornaPendenza("APP-TEST", "pend-verifica",
 				new AggiornamentoPendenza(base.idPendenza(), base.idTipoPendenza(), base.idTipoVersamento(),
 						base.codificaIuvTipoPendenza(), base.importo(), base.numeroAvviso(), base.dataValidita(),
-						base.dataScadenzaAvviso(), base.voci(), causale));
+						base.dataScadenza(), base.voci(), causale));
 	}
 
 	private String causale() {

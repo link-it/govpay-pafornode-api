@@ -21,6 +21,7 @@ import it.govpay.common.repository.IbanAccreditoRepository;
 import it.govpay.common.repository.TributoRepository;
 import it.govpay.common.repository.UnitaOperativaRepository;
 import it.govpay.pendenze.entity.Pendenza;
+import it.govpay.pendenze.scadenza.Scadenze;
 import it.govpay.pendenze.entity.PosizioneDebitoria;
 import it.govpay.pendenze.entity.Debitore;
 import it.govpay.pendenze.entity.VocePendenza;
@@ -29,7 +30,7 @@ import it.govpay.pendenze.model.DettaglioContabile;
 /**
  * {@code CtPaymentPAV2} dell'operazione {@code paGetPaymentV2}, analisi completa del legacy
  * ({@code CtPaymentPAV2Builder}) nel design doc. Stessa logica di base di {@link
- * CtPaymentPaBuilder} (V1) — stesso {@code DueDateCalculator}/{@code DebitoreBuilder}/{@code
+ * CtPaymentPaBuilder} (V1) — stesso {@code Scadenze#calcolaDueDate}/{@code DebitoreBuilder}/{@code
  * RemittanceInformationBuilder}/{@code IbanAccreditoResolver}/{@code ContabilitaResolver},
  * verificati identici fra i due builder nel legacy — con due differenze:
  *
@@ -89,7 +90,7 @@ public class CtPaymentPaV2Builder {
 		CtPaymentPAV2 ctPayment = new CtPaymentPAV2();
 		ctPayment.setCreditorReferenceId(pendenza.getIuv());
 		ctPayment.setPaymentAmount(importoTotaleConSend(pendenza));
-		ctPayment.setDueDate(DueDateCalculator.calcola(pendenza, numeroGiorniValiditaPendenza));
+		ctPayment.setDueDate(Scadenze.calcolaDueDate(pendenza, numeroGiorniValiditaPendenza));
 		// Un'unica opzione di pagamento gestita: sempre l'ultima (e unica) rata.
 		ctPayment.setLastPayment(true);
 		ctPayment.setDescription(descrizione != null ? descrizione : " ");

@@ -2,7 +2,6 @@ package it.govpay.pafornode.endpoint;
 
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +24,7 @@ import it.govpay.pafornode.security.PaForNodePrincipalLoader;
 import it.govpay.pendenze.entity.OpzionePagamento;
 import it.govpay.pendenze.entity.Pagamento;
 import it.govpay.pendenze.entity.Pendenza;
+import it.govpay.pendenze.scadenza.Scadenze;
 import it.govpay.pendenze.entity.PosizioneDebitoria;
 import it.govpay.pendenze.model.StatoPendenza;
 import it.govpay.pendenze.repository.PagamentoRepository;
@@ -160,12 +160,11 @@ public final class PaForNodeChecks {
 					descrizioneDuplicato(pendenza, codDominio, pagamentoRepository), codDominio);
 		}
 		LocalDate oggi = LocalDate.now(clock);
-		// Il mapper scrive sempre questa data a mezzanotte (un giorno puro, nessun istante):
-		// confronto per GIORNO, non per istante, altrimenti una scadenza odierna verrebbe
-		// rifiutata non appena l'orologio supera la mezzanotte dello stesso giorno — il
-		// legacy mantiene valido l'intero giorno di scadenza.
-		OffsetDateTime scadenzaAvviso = pendenza.getDataScadenzaAvviso();
-		if (scadenzaAvviso != null && scadenzaAvviso.toLocalDate().isBefore(oggi)) {
+		// Scadenza effettiva (la prima tra pendenza e opzione), confrontata per GIORNO e non
+		// per istante: altrimenti una scadenza odierna verrebbe rifiutata non appena l'orologio
+		// supera la mezzanotte dello stesso giorno — il legacy mantiene valido l'intero giorno
+		// di scadenza.
+		if (Scadenze.risolviDataScadenzaEffettiva(pendenza).filter(scadenza -> scadenza.isBefore(oggi)).isPresent()) {
 			throw new NdpException(FaultPa.PAA_PAGAMENTO_SCADUTO, codDominio);
 		}
 
@@ -175,9 +174,6 @@ public final class PaForNodeChecks {
 			// questa generazione dall'opzione di pagamento v3): stessa famiglia della pendenza
 			// non ancora nota, per coerenza.
 			throw new NdpException(FaultPa.PAA_PAGAMENTO_SCONOSCIUTO, codDominio);
-		}
-		if (opzione.getDataScadenza() != null && opzione.getDataScadenza().isBefore(oggi)) {
-			throw new NdpException(FaultPa.PAA_PAGAMENTO_SCADUTO, codDominio);
 		}
 	}
 

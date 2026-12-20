@@ -1393,8 +1393,7 @@ sembrava richiederla, si e' risolto senza).
    singola rata nel modello).
 
    **Scadenza di rate e opzione.** La scadenza di una rata è quella effettiva della sua pendenza
-   (la prima tra pendenza e opzione), la stessa che decide la pagabilità e che finisce nel
-   `dueDate` della RPT. L'opzione con una scadenza propria la tiene; altrimenti `dueDate` è la
+   (la prima tra pendenza e opzione), la stessa che decide la pagabilità. L'opzione con una scadenza propria la tiene; altrimenti `dueDate` è la
    più tarda tra le scadenze effettive delle rate e l'opzione risulta scaduta solo dopo quella
    data. Se una rata non ha alcuna scadenza `dueDate` resta assente (opzionale nello schema
    pagoPA) e l'opzione non scade mai, perché una rata senza scadenza è sempre pagabile. **Why:**
@@ -1402,6 +1401,11 @@ sembrava richiederla, si e' risolto senza).
    pendenza) e leggerla solo dall'opzione le mostrava sempre non scadute e senza data, mentre le
    rate risultavano scadute; il caso opposto, scadenza solo sull'opzione, lasciava le rate senza
    data.
+
+   La scadenza effettiva della pendenza determina il limite temporale di pagabilità. Il `dueDate`
+   della RPT privilegia `dataValidita`, che rappresenta una prima scadenza oltre la quale è
+   necessario verificare ed eventualmente aggiornare i dati della pendenza prima di consentirne
+   il pagamento.
 
 ## 3duovicies. Issue #6: terzo giro di revisione, 3 ulteriori difetti corretti (2026-11-04)
 

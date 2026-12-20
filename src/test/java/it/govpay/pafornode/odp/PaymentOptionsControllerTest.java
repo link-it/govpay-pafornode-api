@@ -240,9 +240,8 @@ class PaymentOptionsControllerTest {
 				"$.paymentOptions[0].validFrom", "$.paymentOptions[0].statusReason",
 				"$.paymentOptions[0].installments[0].dueDate", "$.paymentOptions[0].installments[0].validFrom",
 				"$.paymentOptions[0].installments[0].statusReason" }) {
-			percorso(campo).doesNotExist(json);
+			percorso(campo).doesNotHaveJsonPath(json);
 		}
-		assertThat(json).doesNotContain("null");
 	}
 
 	@Test

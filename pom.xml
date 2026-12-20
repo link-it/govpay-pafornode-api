@@ -392,6 +392,10 @@
 								<openApiNullable>true</openApiNullable>
 								<documentationProvider>springdoc</documentationProvider>
 								<serializableModel>true</serializableModel>
+								<!-- Lo schema ODP dichiara opzionali (non nullable) dueDate, validFrom, statusReason,
+								     officeName: un campo assente va omesso dal JSON, non scritto come null. Solo per
+								     i modelli ODP, la configurazione Jackson dell'applicazione resta invariata. -->
+								<additionalModelTypeAnnotations>@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)</additionalModelTypeAnnotations>
 							</configOptions>
 						</configuration>
 					</execution>

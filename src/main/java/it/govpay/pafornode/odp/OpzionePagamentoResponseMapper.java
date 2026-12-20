@@ -3,6 +3,8 @@ package it.govpay.pafornode.odp;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Optional;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -12,6 +14,7 @@ import it.govpay.pafornode.odp.api.model.Installment;
 import it.govpay.pafornode.odp.api.model.PaymentOption;
 import it.govpay.pendenze.entity.OpzionePagamento;
 import it.govpay.pendenze.entity.Pendenza;
+import it.govpay.pendenze.scadenza.Scadenze;
 import it.govpay.pendenze.entity.PdDebitore;
 import it.govpay.pendenze.model.StatoOpzionePagamento;
 import it.govpay.pendenze.model.StatoPendenza;
@@ -61,13 +64,13 @@ final class OpzionePagamentoResponseMapper {
 	}
 
 	private static PaymentOption mappaOpzione(OpzionePagamento opzione, LocalDate oggi, Clock clock) {
-		List<Installment> installments = opzione.getPendenze().stream().map(pendenza -> mappaInstallment(pendenza, oggi))
+		List<Installment> installments = opzione.getPendenze().stream().map(pendenza -> mappaInstallment(pendenza, oggi, clock))
 				.toList();
 		long importoTotale = installments.stream().mapToLong(Installment::getAmount).sum();
 		String descrizione = descrizione(opzione);
 
 		return new PaymentOption().description(descrizione).numberOfInstallments(opzione.getPendenze().size())
-				.amount(importoTotale).dueDate(aMezzanotte(opzione.getDataScadenza(), clock))
+				.amount(importoTotale).dueDate(aMezzanotte(scadenzaOpzione(opzione).orElse(null), clock))
 				.validFrom(aMezzanotte(opzione.getDataInizioValidita(), clock))
 				.status(statoOpzione(opzione, oggi)).allCCP(false).installments(installments);
 	}
@@ -76,22 +79,38 @@ final class OpzionePagamentoResponseMapper {
 	 * Nessun {@code validFrom}: {@code Pendenza#getDataValidita()} non e' un inizio
 	 * validita', e' il limite SUPERIORE prima dell'attualizzazione (stesso campo mappato su
 	 * {@code dueDate} in {@code PaVerifyPaymentNoticeService}, usato come tale anche in
-	 * {@code AttualizzazionePendenzaService}/{@code DueDateCalculator}) — usarlo qui
+	 * {@code AttualizzazionePendenzaService}) — usarlo qui
 	 * invertirebbe la semantica del campo (bug trovato in revisione, 2026-11-04). Non esiste
 	 * un equivalente "inizio validita'" per singola rata nel modello; il campo e' opzionale
 	 * nello schema pagoPA (nessuna voce in {@code required} su {@code Installment}), quindi
 	 * si omette piuttosto che inventare un valore.
 	 */
-	private static Installment mappaInstallment(Pendenza pendenza, LocalDate oggi) {
+	private static Installment mappaInstallment(Pendenza pendenza, LocalDate oggi, Clock clock) {
 		long importo = centesimi(importoConSend(pendenza));
 		return new Installment().nav(pendenza.getNumeroAvviso()).iuv(pendenza.getIuv()).amount(importo)
-				.description(descrizione(pendenza)).dueDate(pendenza.getDataScadenzaAvviso())
+				.description(descrizione(pendenza)).dueDate(aMezzanotte(Scadenze.risolviDataScadenzaEffettiva(pendenza).orElse(null), clock))
 				.status(statoInstallment(pendenza, oggi));
+	}
+
+	/**
+	 * Scadenza propria dell'opzione; se manca, la piu' tarda tra le scadenze effettive delle sue
+	 * rate. Se una rata non ne ha nessuna, o l'opzione non ha rate, l'opzione non ha scadenza.
+	 */
+	private static Optional<LocalDate> scadenzaOpzione(OpzionePagamento opzione) {
+		if (opzione.getDataScadenza() != null) {
+			return Optional.of(opzione.getDataScadenza());
+		}
+		List<Optional<LocalDate>> scadenzeRate = opzione.getPendenze().stream()
+				.map(Scadenze::risolviDataScadenzaEffettiva).toList();
+		if (scadenzeRate.isEmpty() || scadenzeRate.stream().anyMatch(Optional::isEmpty)) {
+			return Optional.empty();
+		}
+		return scadenzeRate.stream().map(Optional::get).max(Comparator.naturalOrder());
 	}
 
 	private static EnumPo statoOpzione(OpzionePagamento opzione, LocalDate oggi) {
 		if (opzione.getStato() == StatoOpzionePagamento.DISPONIBILE) {
-			boolean scaduta = opzione.getDataScadenza() != null && opzione.getDataScadenza().isBefore(oggi);
+			boolean scaduta = scadenzaOpzione(opzione).filter(scadenza -> scadenza.isBefore(oggi)).isPresent();
 			return scaduta ? EnumPo.PO_EXPIRED_UNPAID : EnumPo.PO_UNPAID;
 		}
 		// ATTIVATA: le altre opzioni sono escluse a monte (vedi opzioniRestituibili).
@@ -108,8 +127,8 @@ final class OpzionePagamentoResponseMapper {
 			return EnumInstallment.POI_INVALID;
 		}
 		// NON_ESEGUITO o PARZIALMENTE_ESEGUITO (quest'ultimo -> POI_UNPAID, deciso con l'utente).
-		boolean scaduta = pendenza.getDataScadenzaAvviso() != null
-				&& pendenza.getDataScadenzaAvviso().toLocalDate().isBefore(oggi);
+		boolean scaduta = Scadenze.risolviDataScadenzaEffettiva(pendenza).filter(scadenza -> scadenza.isBefore(oggi))
+				.isPresent();
 		return scaduta ? EnumInstallment.POI_EXPIRED_UNPAID : EnumInstallment.POI_UNPAID;
 	}
 

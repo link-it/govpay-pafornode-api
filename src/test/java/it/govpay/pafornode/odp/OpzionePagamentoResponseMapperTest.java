@@ -48,10 +48,10 @@ class OpzionePagamentoResponseMapperTest {
 		return posizione;
 	}
 
-	private Pendenza pendenza(StatoPendenza stato, OffsetDateTime dataScadenzaAvviso, double importo) {
+	private Pendenza pendenza(StatoPendenza stato, OffsetDateTime dataScadenza, double importo) {
 		Pendenza pendenza = new Pendenza();
 		pendenza.setStato(stato);
-		pendenza.setDataScadenzaAvviso(dataScadenzaAvviso);
+		pendenza.setDataScadenza(dataScadenza);
 		pendenza.setImporto(importo);
 		pendenza.setNumeroAvviso("300000000000000001");
 		pendenza.setIuv("300000000000000001");
@@ -159,5 +159,77 @@ class OpzionePagamentoResponseMapperTest {
 		List<PaymentOption> opzioni = OpzionePagamentoResponseMapper.opzioniRestituibili(posizione.getPdDebitori().get(0), CLOCK);
 		assertThat(opzioni).hasSize(1);
 		return opzioni.get(0);
+	}
+
+	private static OffsetDateTime giorno(int giorniDaOggi) {
+		return LocalDate.now(CLOCK).plusDays(giorniDaOggi).atStartOfDay(CLOCK.getZone()).toOffsetDateTime();
+	}
+
+	@Test
+	void opzioneSenzaScadenzaPropriaMigrataConTutteLeRateScadute() {
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE, null,
+				pendenza(StatoPendenza.NON_ESEGUITO, giorno(-5), 10), pendenza(StatoPendenza.NON_ESEGUITO, giorno(-3), 10));
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getStatus()).isEqualTo(EnumPo.PO_EXPIRED_UNPAID);
+		assertThat(opzione.getDueDate()).isEqualTo(giorno(-3));
+		assertThat(opzione.getInstallments()).extracting(i -> i.getStatus())
+				.containsExactly(EnumInstallment.POI_EXPIRED_UNPAID, EnumInstallment.POI_EXPIRED_UNPAID);
+	}
+
+	@Test
+	void opzioneSenzaScadenzaPropriaConUnaRataNonScadutaNonEScaduta() {
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE, null,
+				pendenza(StatoPendenza.NON_ESEGUITO, giorno(-5), 10), pendenza(StatoPendenza.NON_ESEGUITO, giorno(5), 10));
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getStatus()).isEqualTo(EnumPo.PO_UNPAID);
+		assertThat(opzione.getDueDate()).isEqualTo(giorno(5));
+		assertThat(opzione.getInstallments()).extracting(i -> i.getStatus())
+				.containsExactly(EnumInstallment.POI_EXPIRED_UNPAID, EnumInstallment.POI_UNPAID);
+	}
+
+	@Test
+	void opzioneSenzaScadenzaPropriaConUnaRataSenzaScadenzaNonHaDueDateNeScade() {
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE, null,
+				pendenza(StatoPendenza.NON_ESEGUITO, giorno(-5), 10), pendenza(StatoPendenza.NON_ESEGUITO, null, 10));
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getStatus()).isEqualTo(EnumPo.PO_UNPAID);
+		assertThat(opzione.getDueDate()).isNull();
+		assertThat(opzione.getInstallments().get(1).getDueDate()).isNull();
+	}
+
+	@Test
+	void laScadenzaPropriaDellOpzioneResta() {
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE,
+				LocalDate.now(CLOCK).plusDays(20), pendenza(StatoPendenza.NON_ESEGUITO, giorno(-5), 10));
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getStatus()).isEqualTo(EnumPo.PO_UNPAID);
+		assertThat(opzione.getDueDate()).isEqualTo(giorno(20));
+		assertThat(opzione.getInstallments().get(0).getStatus()).isEqualTo(EnumInstallment.POI_EXPIRED_UNPAID);
+	}
+
+	@Test
+	void scadenzaSoloSullOpzioneValeAnchePerLeRate() {
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE,
+				LocalDate.now(CLOCK).minusDays(2), pendenza(StatoPendenza.NON_ESEGUITO, null, 10));
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getStatus()).isEqualTo(EnumPo.PO_EXPIRED_UNPAID);
+		assertThat(opzione.getInstallments().get(0).getDueDate()).isEqualTo(giorno(-2));
+		assertThat(opzione.getInstallments().get(0).getStatus()).isEqualTo(EnumInstallment.POI_EXPIRED_UNPAID);
+	}
+
+	@Test
+	void laScadenzaDiOggiNonEScaduta() {
+		PosizioneDebitoria posizione = posizioneConUnaOpzione(StatoOpzionePagamento.DISPONIBILE, null,
+				pendenza(StatoPendenza.NON_ESEGUITO, giorno(0), 10));
+
+		PaymentOption opzione = unicaOpzione(posizione);
+		assertThat(opzione.getStatus()).isEqualTo(EnumPo.PO_UNPAID);
+		assertThat(opzione.getDueDate()).isEqualTo(giorno(0));
+		assertThat(opzione.getInstallments().get(0).getStatus()).isEqualTo(EnumInstallment.POI_UNPAID);
 	}
 }

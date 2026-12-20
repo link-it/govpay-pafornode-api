@@ -84,7 +84,7 @@ class PaForNodeChecksTest {
 	}
 
 	/**
-	 * {@code dataScadenzaAvviso} e' sempre scritta a mezzanotte dal mapper (un giorno puro):
+	 * {@code dataScadenza} e' sempre scritta a mezzanotte dal mapper (un giorno puro):
 	 * un avviso che scade OGGI deve restare pagabile per tutta la giornata, non solo fino
 	 * alla mezzanotte — confronto per giorno, non per istante corrente (bug riprodotto:
 	 * prima del fix, {@code CLOCK} alle 10:00 UTC rifiutava una scadenza odierna a
@@ -93,7 +93,7 @@ class PaForNodeChecksTest {
 	@Test
 	void procedeSeLavvisoScadeOggi() {
 		Pendenza pendenza = pendenzaConOpzione(null, null);
-		pendenza.setDataScadenzaAvviso(LocalDate.now(CLOCK).atStartOfDay(CLOCK.getZone()).toOffsetDateTime());
+		pendenza.setDataScadenza(LocalDate.now(CLOCK).atStartOfDay(CLOCK.getZone()).toOffsetDateTime());
 		when(pagamentoRepository.findByCodDominioAndIuv("12345678901", pendenza.getIuv())).thenReturn(List.of());
 
 		PaForNodeChecks.verificaStatoPagabile(pendenza, "12345678901", CLOCK, pagamentoRepository);
@@ -103,7 +103,7 @@ class PaForNodeChecksTest {
 	@Test
 	void rifiutaSeLavvisoEScadutoIlGiornoPrecedente() {
 		Pendenza pendenza = pendenzaConOpzione(null, null);
-		pendenza.setDataScadenzaAvviso(
+		pendenza.setDataScadenza(
 				LocalDate.now(CLOCK).minusDays(1).atStartOfDay(CLOCK.getZone()).toOffsetDateTime());
 
 		assertThatThrownBy(
@@ -137,5 +137,26 @@ class PaForNodeChecksTest {
 		PaForNodeChecks.verificaPubblicata(pendenzaConPubblicazione(LocalDate.of(2026, 6, 15)), "12345678901", CLOCK);
 		PaForNodeChecks.verificaPubblicata(pendenzaConPubblicazione(LocalDate.of(2026, 1, 1)), "12345678901", CLOCK);
 		PaForNodeChecks.verificaPubblicata(pendenzaConPubblicazione(null), "12345678901", CLOCK);
+	}
+
+	@Test
+	void rifiutaSeLopzioneScadeAnteriormenteAllaScadenzaDellaPendenza() {
+		Pendenza pendenza = pendenzaConOpzione(null, LocalDate.now(CLOCK).minusDays(1));
+		pendenza.setDataScadenza(LocalDate.now(CLOCK).plusDays(10).atStartOfDay(CLOCK.getZone()).toOffsetDateTime());
+
+		assertThatThrownBy(
+				() -> PaForNodeChecks.verificaStatoPagabile(pendenza, "12345678901", CLOCK, pagamentoRepository))
+				.isInstanceOf(NdpException.class)
+				.extracting(e -> ((NdpException) e).getFault()).isEqualTo(FaultPa.PAA_PAGAMENTO_SCADUTO);
+	}
+
+	@Test
+	void procedeSeLopzioneScadeOggiEPendenzaDopo() {
+		Pendenza pendenza = pendenzaConOpzione(null, LocalDate.now(CLOCK));
+		pendenza.setDataScadenza(LocalDate.now(CLOCK).plusDays(10).atStartOfDay(CLOCK.getZone()).toOffsetDateTime());
+		when(pagamentoRepository.findByCodDominioAndIuv("12345678901", pendenza.getIuv())).thenReturn(List.of());
+
+		PaForNodeChecks.verificaStatoPagabile(pendenza, "12345678901", CLOCK, pagamentoRepository);
+		assertThat(pendenza.getStato()).isEqualTo(StatoPendenza.NON_ESEGUITO);
 	}
 }

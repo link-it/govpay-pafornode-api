@@ -25,6 +25,7 @@ import it.govpay.pafornode.verifica.PendenzaVerificataMapper;
 import it.govpay.pafornode.verifica.VerificaClient;
 import it.govpay.pendenze.comando.AggiornamentoPendenza;
 import it.govpay.pendenze.entity.Pendenza;
+import it.govpay.pendenze.scadenza.Scadenze;
 import it.govpay.pendenze.model.StatoPendenza;
 import it.govpay.pendenze.service.PosizioneDebitoriaService;
 
@@ -106,8 +107,7 @@ public class AttualizzazionePendenzaService {
 		// inutile all'ente (il fault corretto, PAA_PAGAMENTO_SCADUTO, arriva comunque dal
 		// successivo PaForNodeChecks#verificaStatoPagabile) sia il rischio che una risposta
 		// dell'ente proroghi una pendenza che avrebbe dovuto restare scaduta.
-		OffsetDateTime scadenzaAvviso = pendenza.getDataScadenzaAvviso();
-		if (scadenzaAvviso != null && scadenzaAvviso.toLocalDate().isBefore(oggi)) {
+		if (Scadenze.risolviDataScadenzaEffettiva(pendenza).filter(scadenza -> scadenza.isBefore(oggi)).isPresent()) {
 			return;
 		}
 		// Stesso confronto per giorno di PaForNodeChecks#verificaStatoPagabile: dataValidita'

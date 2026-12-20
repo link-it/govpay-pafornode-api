@@ -26,6 +26,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.test.util.JsonPathExpectationsHelper;
 import org.springframework.web.client.RestTemplate;
 
 import it.govpay.common.entity.ApplicazioneEntity;
@@ -215,6 +216,82 @@ class PaymentOptionsControllerTest {
 		String url = "http://localhost:" + port + "/payment-options/organizations/" + COD_DOMINIO + "/notices/"
 				+ numeroAvviso;
 		return restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(headers), PaymentOptionsResponse.class);
+	}
+
+	private String invia(String numeroAvviso, Class<String> tipo) {
+		HttpHeaders headers = new HttpHeaders();
+		headers.add(HEADER_PRINCIPAL, PRINCIPAL_INTERMEDIARIO);
+		String url = "http://localhost:" + port + "/payment-options/organizations/" + COD_DOMINIO + "/notices/"
+				+ numeroAvviso;
+		ResponseEntity<String> risposta = restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(headers), tipo);
+		assertThat(risposta.getStatusCode()).isEqualTo(HttpStatus.OK);
+		return risposta.getBody();
+	}
+
+	private static JsonPathExpectationsHelper percorso(String espressione) {
+		return new JsonPathExpectationsHelper(espressione);
+	}
+
+	@Test
+	void ilJsonOmetteIcampiOpzionaliNonValorizzatiInveceDiScriverliComeNull() {
+		String json = invia(creaPosizioneConTreOpzioni()[0].numeroAvviso(), String.class);
+
+		for (String campo : new String[] { "$.officeName", "$.paymentOptions[0].dueDate",
+				"$.paymentOptions[0].validFrom", "$.paymentOptions[0].statusReason",
+				"$.paymentOptions[0].installments[0].dueDate", "$.paymentOptions[0].installments[0].validFrom",
+				"$.paymentOptions[0].installments[0].statusReason" }) {
+			percorso(campo).doesNotHaveJsonPath(json);
+		}
+	}
+
+	@Test
+	void ilJsonConservaIbooleaniFalse() {
+		String json = invia(creaPosizioneConTreOpzioni()[0].numeroAvviso(), String.class);
+
+		percorso("$.standin").assertValue(json, false);
+		percorso("$.paymentOptions[0].allCCP").assertValue(json, false);
+	}
+
+	@Test
+	void ilJsonRiportaLeDateQuandoSonoValorizzate() {
+		String json = invia(creaPosizioneConLeDateDellOpzione(), String.class);
+
+		percorso("$.paymentOptions[0].dueDate").exists(json);
+		percorso("$.paymentOptions[0].validFrom").exists(json);
+		percorso("$.paymentOptions[0].installments[0].dueDate").exists(json);
+		assertThat(percorso("$.paymentOptions[0].dueDate").evaluateJsonPath(json).toString()).contains("2099-12-31");
+		assertThat(percorso("$.paymentOptions[0].validFrom").evaluateJsonPath(json).toString()).contains("2020-01-01");
+	}
+
+	/** Una posizione con una sola opzione DISPONIBILE che ha la scadenza e l'inizio validita' propri. */
+	private String creaPosizioneConLeDateDellOpzione() {
+		PosizioneDebitoria posizione = new PosizioneDebitoria();
+		posizione.setIdApplicazione(idApplicazione);
+		posizione.setCodDocumento("doc-odp-date-" + System.nanoTime());
+		posizione.setIdDominio(idDominio);
+		posizione.setDescrizione("Descrizione della posizione di test");
+		posizione.setDataCreazione(OffsetDateTime.now());
+		posizione.setDataUltimoAggiornamento(OffsetDateTime.now());
+
+		Debitore soggetto = new Debitore();
+		soggetto.setTipo(TipoSoggetto.F);
+		soggetto.setIdentificativo("RSSMRA80A01H501U");
+		soggetto.setAnagrafica("Mario Rossi");
+		PosizioniDiTest.aggiungiDebitore(posizione, soggetto);
+
+		IdentificativiPagamento id = nuoviIdentificativi();
+		OpzionePagamento opzione = nuovaOpzione(TipologiaOpzionePagamento.SOLUZIONE_UNICA,
+				StatoOpzionePagamento.DISPONIBILE);
+		opzione.setDataScadenza(java.time.LocalDate.of(2099, 12, 31));
+		opzione.setDataInizioValidita(java.time.LocalDate.of(2020, 1, 1));
+		PosizioniDiTest.aggiungiOpzione(posizione, opzione);
+		opzione.addPendenza(pendenza(id, 100, StatoPendenza.NON_ESEGUITO));
+
+		new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+			entityManager.persist(posizione);
+			entityManager.flush();
+		});
+		return id.numeroAvviso();
 	}
 
 	@Test

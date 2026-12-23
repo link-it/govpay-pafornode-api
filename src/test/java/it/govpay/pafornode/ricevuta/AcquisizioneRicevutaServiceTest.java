@@ -163,7 +163,7 @@ class AcquisizioneRicevutaServiceTest {
         assertThat(notifiche).hasSize(1);
         assertThat(notifiche.get(0).getCodApplicazione()).isEqualTo("APP-1");
         // Il CF reale del debitore principale, non la sentinella
-        // Pendenza.debitoreIdentificativo ("VEDERE_SOGGETTI_DEBITORI") delle pendenze v3.
+        // Pendenza.debitoreIdentificativo ("VEDERE_DEBITORI") delle pendenze v3.
         assertThat(notifiche.get(0).getDebitoreIdentificativo()).isEqualTo("RSSMRA80A01H501U");
 
         assertThat(pendenza.getOpzionePagamento().getStato()).isEqualTo(StatoOpzionePagamento.ATTIVATA);

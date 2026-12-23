@@ -548,7 +548,7 @@ public class AcquisizioneRicevutaService {
 
     /**
      * {@code pendenza.getDebitoreIdentificativo()} e' una sentinella fissa
-     * ({@code VEDERE_SOGGETTI_DEBITORI}) sulle pendenze v3-native, non il codice fiscale
+     * ({@code VEDERE_DEBITORI}) sulle pendenze v3-native, non il codice fiscale
      * reale: la fonte di verita' e' sempre {@link #debitorePrincipale}, mai questo campo
      * denormalizzato (vedi Javadoc di {@code Pendenza#debitoreIdentificativo}).
      */

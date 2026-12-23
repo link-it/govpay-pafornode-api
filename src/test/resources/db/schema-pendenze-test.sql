@@ -1,85 +1,46 @@
 -- ---------------------------------------------------------------------------
--- Schema di test dell'aggregato pendenza (modello nativo v3).
+-- Schema di test (H2) usato con ddl-auto=validate.
 --
--- Copia 1:1 di src/test/resources/db/schema-pendenze-test.sql di
--- govpay-common-pendenze (stesso principio gia' applicato li' allo schema di
--- govpay-common: "stesso DDL di test, non una definizione indipendente"):
--- questo servizio dipende dalle stesse entita' JPA, quindi ha bisogno delle
--- stesse tabelle per i propri test con ddl-auto=validate. Se le entita'
--- cambiano, riallineare prima quella copia, poi replicare qui.
+-- Deriva da src/test/resources/db/schema-pendenze-test.sql di
+-- govpay-common-pendenze, con integrazioni specifiche di questo servizio. Il
+-- riferimento per la struttura di produzione resta il core GovPay 3.11.x
+-- (src/main/resources/db/sql/postgresql/gov_pay.sql).
 --
--- Provenienza: nessun DDL di produzione esiste ancora (nessuna migrazione dati
---   scritta finora) — questo schema e' derivato colonna per colonna dalle
---   annotazioni JPA delle entita' di govpay-common-pendenze
---   (it.govpay.pendenze.entity), che restano la fonte di verita'.
+-- Rispetto allo schema della libreria:
+--   - tabelle aggiunte: acl, allegati, notifiche_app_io, promemoria, utenze,
+--     utenze_domini, utenze_tipo_vers;
+--   - intermediari e stazioni hanno colonne semplificate (lunghezze e
+--     obbligatorieta' non sono quelle di produzione);
+--   - domini.logo ha un tipo diverso e documenti ha un vincolo di unicita' in
+--     piu'.
 --
--- Non sono presenti foreign key verso l'anagrafica (domini, unita' operative,
--- tipi pendenza), che qui non esiste: la libreria mappa quelle colonne come
--- semplici FK Long, senza relazioni JPA (M4 di proposta-modello-nativo-v3.md).
---
--- Tutte le istruzioni sono IF NOT EXISTS: H2 riesegue lo script INIT su OGNI nuova
--- connessione alla stessa URL, non solo alla prima. Con AllocatoreBloccoProgressivoIuv
--- che apre una connessione dedicata (REQUIRES_NEW), una seconda connessione e' normale
--- durante i test; senza IF NOT EXISTS quella riesecuzione fallisce su "already exists" e
--- HikariCP passa 30s a ritentare la creazione della connessione prima di rinunciare.
+-- Tutte le istruzioni sono IF NOT EXISTS: H2 riesegue lo script INIT su ogni
+-- nuova connessione alla stessa URL.
 -- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------
--- Aggregato pendenza: RIUSO delle tabelle legacy (decisione del lead, 2026-09-25,
--- dopo l'analisi in proposta-modello-nativo-v3.md §17) al posto di uno schema v3
--- nativo separato. Principio: minimizzare la differenza strutturale da v2 per
--- ridurre al minimo la migrazione dati e i problemi di retrocompatibilita' —
--- v2 e v3 scrivono le stesse tabelle fisiche.
+-- Aggregato pendenza: le API v2 e v3 scrivono le stesse tabelle.
 --
--- documenti/versamenti/singoli_versamenti sono le tabelle legacy REALI (stessa
--- DDL di gov_pay.sql, colonna per colonna) con SOLO aggiunte additive:
---   - documenti: +notifica_send, +data_creazione, +data_ultimo_aggiornamento
---   - versamenti: +id_opzione_pagamento (FK nullable verso la tabella nuova
---     opzioni_pagamento) — cod_rata resta intatto, v2 lo ignora del tutto
---   - singoli_versamenti: nessuna aggiunta. contabilita/metadata sono RIUSATE
---     cosi' come sono anche per VocePendenza.dettaglioContabile: i due formati
---     JSON (vecchio Contabilita/QuotaContabilita di api-ragioneria, nuovo
---     DettaglioContabile) non si sovrappongono su nessuna chiave (tipo vs
---     quote) — la compatibilita' si gestisce a livello applicativo, non qui.
+-- documenti, versamenti e singoli_versamenti sono le tabelle del core. Gli
+-- importi di versamenti e singoli_versamenti sono DOUBLE PRECISION, come in
+-- produzione.
 --
--- Importi in DOUBLE PRECISION su versamenti/singoli_versamenti (decisione del
--- lead, 2026-09-25): stessa dichiarazione della produzione, NESSUN ALTER anche
--- se e' un tipo non ideale per il denaro — qui vince esplicitamente "minimizza
--- le variazioni al DB" sul principio project-wide di usare sempre NUMERIC. Le
--- entity mappano questi campi come Double/double, non BigDecimal, per
--- combaciare col tipo di colonna reale. Le tabelle NUOVE (opzioni_pagamento,
--- soggetti_debitori) restano NUMERIC dove serve, non essendo un riuso.
+-- Modello delle opzioni di pagamento:
+--   - debitori: anagrafica dei debitori;
+--   - pd_debitori: debitori di una posizione (documento);
+--   - opzioni_pagamento: ogni opzione appartiene a un pd_debitori (opzioni per
+--     debitore); la mutua esclusione vale sull'intera posizione;
+--   - versamenti.id_opzione_pagamento lega la pendenza alla sua opzione.
 --
--- opzioni_pagamento e soggetti_debitori sono le UNICHE tabelle nuove:
---   - opzioni_pagamento: la macchina a stati (DISPONIBILE/ATTIVATA/ANNULLATA)
---     non esiste in v2 in nessuna forma, nemmeno manuale (verificato: l'unico
---     annullamento legacy e' un'operazione esplicita per singolo versamento,
---     nessuna cascata automatica sui versamenti "fratelli" alternativi) — va
---     tracciata ed eseguita da qualche parte.
---   - soggetti_debitori: TUTTI i debitori, incluso il primo (decisione del
---     lead, 2026-09-25, corregge una proposta precedente che teneva il primo
---     solo su versamenti.debitore_*): il debitore appartiene logicamente al
---     documento, non al singolo versamento, ed e' l'unica fonte di verita' per
---     v3. versamenti.debitore_identificativo/debitore_anagrafica/
---     src_debitore_identificativo restano comunque NOT NULL in produzione ma
---     NON vengono sincronizzati col soggetto di ordine 0 (decisione del lead,
---     2026-09-26, dopo un tentativo intermedio di sincronizzarli davvero, poi
---     scartato): quella lista resta modificabile dopo la creazione (PATCH,
---     sviluppo successivo) e tenerli allineati nel tempo sarebbe complessita'
---     pura. Il motore di pagamento legacy (attivazione RPT, stampa avviso) li
---     legge davvero, ma e' esso stesso parte di cio' che verra' sostituito a
---     fine transizione v3 — fino ad allora resta un gap noto e accettato, non
---     qualcosa che questa libreria compensa fingendo un dato disallineabile.
---     Pendenza.java li valorizza con placeholder fissi ed esplicativi
---     ("VEDERE_SOGGETTI_DEBITORI"/"Vedere tabella soggetti_debitori"); il
---     nullable debitore_tipo resta indefinito.
+-- I dati SEND stanno su versamenti (send_abilitato, send_importo_totale,
+-- send_data_aggiornamento, send_nav).
 --
--- tipi_versamento/tipi_vers_domini: anagrafica legacy reale, non piu'
--- modellata da entita' proprie di govpay-common-pendenze (decisione del lead,
--- 2026-09-28, dopo govpay-common#9) — questo servizio usa direttamente
--- TipoVersamentoEntity/TipoVersamentoDominioEntity di govpay-common, che le
--- mappano a piena fedelta' (tutte le colonne del DDL). DDL reale copiato
--- verbatim da gov_pay.sql.
+-- Sulle pendenze v3 i campi versamenti.debitore_identificativo e
+-- debitore_anagrafica valgono "VEDERE_DEBITORI" e "Vedere tabella debitori": i
+-- debitori si leggono da pd_debitori e debitori.
+--
+-- tipi_versamento e tipi_vers_domini sono mappate dalle entita' di
+-- govpay-common.
 -- ---------------------------------------------------------------------------
 
 CREATE SEQUENCE IF NOT EXISTS seq_documenti start 1 increment 1 maxvalue 9223372036854775807 minvalue 1 cache 1 NO CYCLE;
@@ -219,10 +180,8 @@ CREATE TABLE IF NOT EXISTS tipi_vers_domini
 	CONSTRAINT pk_tipi_vers_domini PRIMARY KEY (id)
 );
 
--- Anagrafica unita' operativa (tabella legacy reale "uo"), non ancora su
--- govpay-common insieme ad Applicazione/Dominio (decisione del lead,
--- 2026-09-26) — vedi Javadoc di classe di UnitaOperativa. Nessuna FK reale
--- verso domini (M4, coerente con documenti/versamenti).
+-- Anagrafica unita' operativa (tabella "uo"), mappata da UnitaOperativa. Nessuna FK
+-- verso domini.
 CREATE SEQUENCE IF NOT EXISTS seq_uo start 1 increment 1 maxvalue 9223372036854775807 minvalue 1 cache 1 NO CYCLE;
 
 CREATE TABLE IF NOT EXISTS uo
@@ -254,8 +213,8 @@ CREATE TABLE IF NOT EXISTS uo
 
 -- DDL reale, mappato a piena fedelta' da IbanAccreditoEntity/TipoTributoEntity/
 -- TributoEntity di govpay-common: usate da PosizioneDebitoriaMapper per
--- risolvere VocePendenza.idTributo/idIbanAccredito/idIbanAppoggio (decisione
--- del lead, 2026-09-28) — vedi Javadoc di classe di VocePendenza.
+-- risolvere VocePendenza.idTributo/idIbanAccredito/idIbanAppoggio (vedi Javadoc di
+-- classe di VocePendenza).
 CREATE SEQUENCE IF NOT EXISTS seq_iban_accredito start 1 increment 1 maxvalue 9223372036854775807 minvalue 1 cache 1 NO CYCLE;
 
 CREATE TABLE IF NOT EXISTS iban_accredito
@@ -327,7 +286,7 @@ CREATE TABLE IF NOT EXISTS documenti
 	CONSTRAINT unique_documenti_1 UNIQUE (cod_documento, id_applicazione, id_dominio),
 	CONSTRAINT unique_documenti_applicazione UNIQUE (cod_documento, id_applicazione),
 	-- fk/pk keys constraints
-	-- Nessuna FK verso applicazioni (M4, coerente con id_dominio sopra): a differenza del
+	-- Nessuna FK verso applicazioni (coerente con id_dominio sopra): a differenza del
 	-- legacy reale, che la ha (fk_doc_id_applicazione) — tolta qui per la stessa ragione
 	-- per cui id_dominio non l'ha mai avuta in questa libreria.
 	CONSTRAINT pk_documenti PRIMARY KEY (id)
@@ -443,9 +402,8 @@ CREATE TABLE IF NOT EXISTS versamenti
 	iuv_pagamento VARCHAR(35),
 	src_iuv VARCHAR(35),
 	src_debitore_identificativo VARCHAR(35) NOT NULL,
-	-- cod_rata resta per la sola compatibilita' di lettura v2 (decisione del lead,
-	-- 2026-09-25): v3 non lo scrive piu' (resta NULL sulle righe che crea), usa invece
-	-- numero_rata sotto, dedicata e non ambigua.
+	-- cod_rata resta per la sola compatibilita' di lettura v2: v3 non lo scrive (resta
+	-- NULL sulle righe che crea), usa invece numero_rata sotto.
 	cod_rata VARCHAR(35),
 	-- Colonna aggiunta: posizione della pendenza nell'elenco della sua opzione di
 	-- pagamento, per qualunque tipologia (non solo PIANO_RATEALE) — la tipologia vera
@@ -472,7 +430,7 @@ CREATE TABLE IF NOT EXISTS versamenti
 	-- unique constraints
 	CONSTRAINT unique_versamenti_1 UNIQUE (cod_versamento_ente, id_applicazione),
 	-- fk/pk keys constraints
-	-- Nessuna FK verso tipi_vers_domini/tipi_versamento/applicazioni (M4, stessa ragione di
+	-- Nessuna FK verso tipi_vers_domini/tipi_versamento/applicazioni (stessa ragione di
 	-- documenti sopra) — presenti invece nel legacy reale.
 	-- Nessuna FK su id_documento, come nel core: gov_pay.sql toglie fk_vrs_id_documento per
 	-- le prestazioni.
@@ -486,10 +444,8 @@ CREATE TABLE IF NOT EXISTS singoli_versamenti
 	cod_singolo_versamento_ente VARCHAR(70) NOT NULL,
 	stato_singolo_versamento VARCHAR(35) NOT NULL,
 	importo_singolo_versamento DOUBLE PRECISION NOT NULL,
-	-- Colonne legacy reali, stesso nome: nessuna colonna aggiunta per
-	-- RIFERIMENTO_ENTRATA/ENTRATA/tassonomia (decisione del lead, 2026-09-28) —
-	-- vedi nota di classe di VocePendenza. tipo_riferimento non esiste ne' e'
-	-- mai esistito nel legacy: e' derivato, non una colonna.
+	-- Nessuna colonna per RIFERIMENTO_ENTRATA/ENTRATA/tassonomia (vedi nota di classe
+	-- di VocePendenza); tipo_riferimento e' derivato, non una colonna.
 	tipo_bollo VARCHAR(2),
 	hash_documento VARCHAR(70),
 	provincia_residenza VARCHAR(2),
@@ -506,11 +462,9 @@ CREATE TABLE IF NOT EXISTS singoli_versamenti
 	id_tributo BIGINT,
 	id_iban_accredito BIGINT,
 	id_iban_appoggio BIGINT,
-	-- Colonna legacy reale, stesso nome: dominio creditore di questa voce, se
-	-- diverso da quello della pendenza/posizione (multi-beneficiario pagoPA) —
-	-- mai mappata finora, ripristinata il 2026-09-26 (vedi Javadoc di
-	-- VocePendenza.idDominio). Nessuna FK reale verso domini (M4, coerente con
-	-- documenti/versamenti sopra).
+	-- Dominio creditore di questa voce, se diverso da quello della pendenza/posizione
+	-- (multi-beneficiario pagoPA, vedi Javadoc di VocePendenza.idDominio). Nessuna FK
+	-- verso domini.
 	id_dominio BIGINT,
 	-- unique constraints
 	CONSTRAINT unique_sng_id_voce UNIQUE (id_versamento, indice_dati),
@@ -660,7 +614,7 @@ CREATE TABLE IF NOT EXISTS utenze_tipo_vers (
     CONSTRAINT fk_utv_id_tipo_versamento FOREIGN KEY (id_tipo_versamento) REFERENCES tipi_versamento(id)
 );
 
--- Riga con id_dominio oppure id_uo (mai entrambi, M4, nessuna FK reale verso
+-- Riga con id_dominio oppure id_uo (mai entrambi, nessuna FK reale verso
 -- uo per lo stesso motivo della tabella uo stessa) — vedi Javadoc di classe
 -- di UtenzaDominioEntity.
 CREATE SEQUENCE IF NOT EXISTS seq_utenze_domini start 1 increment 1 maxvalue 9223372036854775807 minvalue 1 cache 1 NO CYCLE;
@@ -717,14 +671,10 @@ CREATE TABLE IF NOT EXISTS domini (
 );
 
 -- ---------------------------------------------------------------------------
--- Rpt/pagamenti/fr/rendicontazioni: riuso diretto delle tabelle legacy (decisione
--- del lead, 2026-09-25 — fase 2, stesso principio gia' applicato a
--- documenti/versamenti/singoli_versamenti). Fuori dall'aggregato PosizioneDebitoria
--- (decisione del lead, 2026-09-24): id_versamento su rpt e' una FK piatta (non una
--- relazione JPA), per non ripetere il problema del vecchio "dettaglio pendenza"
--- (centinaia di query per una singola lettura). Nessun vincolo FK reale verso
--- l'anagrafica esterna di govpay-common (M4): fr.id_dominio ha in produzione una FK
--- verso domini(id), qui omessa per coerenza con documenti/versamenti.
+-- Rpt/pagamenti/fr/rendicontazioni: tabelle del core, fuori dall'aggregato
+-- PosizioneDebitoria. id_versamento su rpt e' una FK piatta (non una relazione
+-- JPA). Nessun vincolo FK verso l'anagrafica di govpay-common: fr.id_dominio ha in
+-- produzione una FK verso domini(id), qui omessa.
 -- ---------------------------------------------------------------------------
 
 CREATE SEQUENCE IF NOT EXISTS seq_rpt start 1 increment 1 maxvalue 9223372036854775807 minvalue 1 cache 1 NO CYCLE;
@@ -768,8 +718,8 @@ CREATE TABLE IF NOT EXISTS rpt
 	cod_transazione_rpt VARCHAR(36),
 	-- fk/pk columns
 	id BIGINT DEFAULT nextval('seq_rpt') NOT NULL,
-	-- Nullable dall'issue #6/govpay-pafornode-api: una ricevuta senza pendenza (stazione in
-	-- broadcast) viene comunque salvata. id_applicazione e' popolata solo in quel caso (vedi
+	-- Nullable: una ricevuta senza pendenza (stazione in broadcast) viene comunque
+	-- salvata. id_applicazione e' popolata solo in quel caso (vedi
 	-- Javadoc di classe di Rpt in govpay-common-pendenze). Nessuna FK su rpt, come nel core: gov_pay.sql toglie
 	-- fk_rpt_id_versamento per le prestazioni e non dichiara FK su id_applicazione.
 	id_versamento BIGINT,
